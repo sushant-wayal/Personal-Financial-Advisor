@@ -128,17 +128,20 @@ export function EmergencyFundWidget({ ef, currencyCode, onUpdated }: EmergencyFu
         <View style={styles.efFooterLeft}>
           {isComplete ? (
             <Text style={styles.efFooterText}>
-              Target of {ef.targetMonths} mo normalized burn ({formatCurrency(ef.avgMonthlyExpenses)}/mo)
+              Norm. Burn: {formatCurrency(ef.avgMonthlyExpenses)}/mo
             </Text>
           ) : (
-            <>
+            <View style={{ gap: 2 }}>
               <Text style={styles.efFooterText}>
-                Norm. Burn: {formatCurrency(ef.avgMonthlyExpenses)}/mo ({ef.targetMonths} mo target)
+                Norm. Burn: {formatCurrency(ef.avgMonthlyExpenses)}/mo
               </Text>
-              <Text style={[styles.efFooterText, { marginTop: 2 }]}>
-                EF Drip: {formatCurrency(ef.efMonthlyDrip ?? ef.monthlyCapacity)}/mo • Goals: {formatCurrency(ef.availableGoalCapacity ?? 0)}/mo
+              <Text style={styles.efFooterText}>
+                EF Drip: {formatCurrency(ef.efMonthlyDrip ?? ef.monthlyCapacity)}/mo
               </Text>
-            </>
+              <Text style={styles.efFooterText}>
+                Goals: {formatCurrency(ef.availableGoalCapacity ?? 0)}/mo
+              </Text>
+            </View>
           )}
         </View>
         <View style={styles.efFooterRight}>

@@ -1820,7 +1820,7 @@ export default function TransactionsScreen() {
               <Pressable onPress={() => setAddPicker(null)} style={styles.addBackButton}>
                 <MaterialIcons name="arrow-back" size={24} color="#ffffff" />
               </Pressable>
-              <Text pointerEvents="none" style={styles.addPickerTitle}>EF BURN CLASSIFICATION</Text>
+              <Text pointerEvents="none" numberOfLines={1} style={styles.addPickerTitle}>EF BURN CLASSIFICATION</Text>
               <View style={styles.headerSpacer} />
             </View>
             <ScrollView contentContainerStyle={styles.addTypeContent} showsVerticalScrollIndicator={false}>
@@ -2550,13 +2550,14 @@ const styles = StyleSheet.create({
   addPickerTitle: {
     color: "#ffffff",
     fontFamily: "Hanken Grotesk",
-    fontSize: fs(24),
-    lineHeight: 32,
+    fontSize: fs(20),
+    lineHeight: 28,
     fontWeight: "600",
     textTransform: "uppercase",
     position: "absolute",
     left: 0,
     right: 0,
+    paddingHorizontal: 56,
     textAlign: "center",
   },
   addPickerSearchWrap: {
@@ -2579,10 +2580,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   addListOptionSelected: { backgroundColor: "#1F1F1F" },
-  addListOptionLeft: { flexDirection: "row", alignItems: "center", gap: 16, flex: 1 },
+  addListOptionLeft: { flexDirection: "row", alignItems: "center", gap: 16, flex: 1, minWidth: 0 },
   addListIcon: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: "#333333", backgroundColor: "#201f1f", alignItems: "center", justifyContent: "center" },
   addListIconSelected: { borderColor: "#ffffff" },
-  addListLabel: { color: "#c4c7c8", fontFamily: "Inter", fontSize: fs(18), lineHeight: 28 },
+  addListLabel: { flex: 1, flexShrink: 1, color: "#c4c7c8", fontFamily: "Inter", fontSize: fs(18), lineHeight: 26 },
   addListLabelSelected: { color: "#ffffff", fontWeight: "500" },
   methodHeader: { height: 80, paddingHorizontal: 24, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(19,19,19,0.96)" },
   methodBackButton: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: "#353534", alignItems: "center", justifyContent: "center", marginRight: 24 },
@@ -2622,11 +2623,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 12,
   },
   addTypeOptionSelected: { backgroundColor: "#201f1f", borderColor: "#ffffff" },
-  addTypeIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#201f1f", alignItems: "center", justifyContent: "center" },
+  addTypeIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: "#201f1f", alignItems: "center", justifyContent: "center", flexShrink: 0 },
   addTypeIconSelected: { backgroundColor: "rgba(255,255,255,0.10)" },
-  addTypeLabel: { color: "#e5e2e1", fontFamily: "Inter", fontSize: fs(18), lineHeight: 28 },
+  addTypeLabel: { flex: 1, flexShrink: 1, color: "#e5e2e1", fontFamily: "Inter", fontSize: fs(16), lineHeight: 22 },
   addTypeLabelSelected: { color: "#ffffff", fontWeight: "600" },
   addDateOverlay: { flex: 1, backgroundColor: "#0A0A0A", padding: 16, justifyContent: "center" },
   addDateCard: {
