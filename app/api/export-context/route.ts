@@ -481,6 +481,13 @@ export async function GET() {
         if (efStatus) {
             sections.push(`- **Strategy:** ${efStatus.efStrategy}`);
             sections.push(`- **Coverage Target:** ${efStatus.targetMonths} months`);
+            sections.push(`- **Normalized Monthly Burn (EF Basis):** ${fmt(efStatus.avgMonthlyExpenses, currency)}`);
+            if (efStatus.efBreakdown) {
+                sections.push(`  - **Recurring Commitments:** ${fmt(efStatus.efBreakdown.recurringMonthlyCommitments, currency)}/mo`);
+                sections.push(`  - **Normalized Variable Expenses:** ${fmt(efStatus.efBreakdown.normalizedVariableMonthlyExpenses, currency)}/mo`);
+                sections.push(`  - **Essential Monthly Burn (Reference):** ${fmt(efStatus.efBreakdown.essentialMonthlyBurnRate, currency)}/mo`);
+                sections.push(`  - **Confidence:** ${efStatus.efBreakdown.confidence.level} (${efStatus.efBreakdown.confidence.score}/100)`);
+            }
             sections.push(`- **Target Amount:** ${fmt(efStatus.targetAmount, currency)}`);
             sections.push(`- **Currently Reserved Cash:** ${fmt(efStatus.savedAmount, currency)}`);
             sections.push(`- **Remaining Shortfall:** ${fmt(efStatus.shortfall, currency)}`);

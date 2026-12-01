@@ -200,7 +200,7 @@ export default function EFSettingsScreen() {
             {efStatus && (
               <View style={styles.metricsList}>
                 <View style={styles.metricRow}>
-                  <Text style={styles.metricLabel}>Monthly Expenses</Text>
+                  <Text style={styles.metricLabel}>Normalized Burn (EF Basis)</Text>
                   <Text style={styles.metricValue}>{formatCurrencyAmount(efStatus.avgMonthlyExpenses, "INR")}</Text>
                 </View>
                 <View style={styles.metricRow}>

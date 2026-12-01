@@ -44,6 +44,8 @@ type Transaction = {
   category?: { id?: string; name?: string } | null;
   goalId?: string | null;
   goal?: { id?: string; title?: string } | null;
+  efClassification?: string | null;
+  efExcludedReason?: string | null;
 };
 
 type TransactionFilters = {
@@ -68,7 +70,17 @@ type ClubSource = {
 };
 
 type SheetName = "advanced" | "time" | "category" | "type" | null;
-type AddPickerName = "merchant" | "category" | "method" | "type" | "date" | "goal" | null;
+type AddPickerName = "merchant" | "category" | "method" | "type" | "date" | "goal" | "ef" | null;
+
+const EF_CLASSIFICATION_OPTIONS = [
+  { value: "AUTO", label: "Auto (Smart rules)" },
+  { value: "EXCLUDE_ONE_TIME", label: "Exclude: One-time / Relocation" },
+  { value: "EXCLUDE_DEPOSIT", label: "Exclude: Refundable Deposit" },
+  { value: "EXCLUDE_INVESTMENT", label: "Exclude: Investment" },
+  { value: "EXCLUDE_SELF_TRANSFER", label: "Exclude: Self-Transfer" },
+  { value: "INCLUDE_RECURRING", label: "Include: Recurring Commitment" },
+  { value: "INCLUDE_VARIABLE", label: "Include: Normal Variable Spend" },
+];
 
 const TIME_OPTIONS = [
   { id: "all", label: "All Time" },
@@ -91,6 +103,8 @@ const EXTRA_CATEGORIES = [
   "Education",
   "Miscellaneous",
   "Rent",
+  "Family Support",
+  "Maid",
   "Healthcare",
   "Subscription",
   "Travel",
@@ -230,6 +244,7 @@ async function updateTransaction(id: string, input: {
   bankName: string;
   transactionType: string;
   goalId?: string | null;
+  efClassification?: string | null;
   timestamp: string;
   notes: string;
 }) {
@@ -244,6 +259,7 @@ async function updateTransaction(id: string, input: {
       bankName: input.bankName || null,
       transactionType: input.transactionType,
       goalId: input.goalId !== undefined ? input.goalId : undefined,
+      efClassification: input.efClassification,
       timestamp: input.timestamp,
       notes: input.notes || null,
     }),
@@ -509,6 +525,7 @@ export default function TransactionsScreen() {
   const [addHour, setAddHour] = useState(String(new Date().getHours()).padStart(2, "0"));
   const [addMinute, setAddMinute] = useState(String(new Date().getMinutes()).padStart(2, "0"));
   const [addNotes, setAddNotes] = useState("");
+  const [addEfClassification, setAddEfClassification] = useState("AUTO");
   const [addCategoryQuery, setAddCategoryQuery] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
   const [savingTransaction, setSavingTransaction] = useState(false);
@@ -771,6 +788,7 @@ export default function TransactionsScreen() {
     setAddCategoryQuery("");
     setAddError(null);
     setAddGoalId("");
+    setAddEfClassification("AUTO");
     setAddPicker(null);
     setEditingTransaction(null);
   }
@@ -839,6 +857,7 @@ export default function TransactionsScreen() {
     setAddMethod(tx.paymentMethod ?? "");
     setAddBank(tx.bankName ?? "");
     setAddGoalId(tx.goalId ?? "");
+    setAddEfClassification(tx.efClassification || "AUTO");
     setAddType(String(tx.transactionType ?? tx.type ?? "DEBIT").toUpperCase());
     setAddDateKey(clamped.dateKey);
     setAddDateMonth(new Date(clampedDate.getFullYear(), clampedDate.getMonth(), 1));
@@ -886,6 +905,7 @@ export default function TransactionsScreen() {
         bankName: addBank.trim(),
         transactionType: addType,
         goalId: isEligibleGoalType(addType) && addGoalId ? addGoalId : null,
+        efClassification: addEfClassification || "AUTO",
         timestamp: dateTimeToIso(addDateKey, addHour, addMinute),
         notes: addNotes.trim(),
       };
@@ -1638,6 +1658,13 @@ export default function TransactionsScreen() {
                 }}
                 compact
               />
+              <AddSelectRow
+                label="EF Burn"
+                value={EF_CLASSIFICATION_OPTIONS.find((o) => o.value === addEfClassification)?.label || "Auto (Smart rules)"}
+                muted={!addEfClassification || addEfClassification === "AUTO"}
+                onPress={() => setAddPicker("ef")}
+                compact
+              />
               <AddSelectRow label="Date" value={formatDateTimeLabel(addDateKey, addHour, addMinute)} onPress={() => { if (!clubSourceIds.length) setAddPicker("date"); }} />
 
               <View style={styles.addField}>
@@ -1779,6 +1806,31 @@ export default function TransactionsScreen() {
                     if (!isEligibleGoalType(nextType)) {
                       setAddGoalId("");
                     }
+                    setAddPicker(null);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </SafeAreaView>
+        ) : null}
+
+        {addPicker === "ef" ? (
+          <SafeAreaView style={styles.addPickerScreen} edges={["top", "bottom"]}>
+            <View style={styles.addPickerHeader}>
+              <Pressable onPress={() => setAddPicker(null)} style={styles.addBackButton}>
+                <MaterialIcons name="arrow-back" size={24} color="#ffffff" />
+              </Pressable>
+              <Text pointerEvents="none" style={styles.addPickerTitle}>EF BURN CLASSIFICATION</Text>
+              <View style={styles.headerSpacer} />
+            </View>
+            <ScrollView contentContainerStyle={styles.addTypeContent} showsVerticalScrollIndicator={false}>
+              {EF_CLASSIFICATION_OPTIONS.map((opt) => (
+                <AddGoalOption
+                  key={opt.value}
+                  label={opt.label}
+                  selected={addEfClassification === opt.value}
+                  onPress={() => {
+                    setAddEfClassification(opt.value);
                     setAddPicker(null);
                   }}
                 />

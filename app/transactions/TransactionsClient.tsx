@@ -36,6 +36,7 @@ export default function TransactionsClient() {
         bankName: "",
         transactionType: "",
         goalId: "",
+        efClassification: "AUTO",
         notes: "",
     });
     const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
@@ -94,6 +95,7 @@ export default function TransactionsClient() {
                 bankName: editFormData.bankName || null,
                 transactionType: editFormData.transactionType || undefined,
                 goalId: editFormData.goalId || null,
+                efClassification: editFormData.efClassification || "AUTO",
                 notes: editFormData.notes || null,
             };
             const res = await fetch(`/api/transactions/${editingTransaction.id}`, {
@@ -202,6 +204,11 @@ export default function TransactionsClient() {
                                                     {tx.category.name}
                                                 </span>
                                             )}
+                                            {tx.efClassification && tx.efClassification !== "AUTO" && (
+                                                <span className="inline-flex items-center rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300 border border-amber-500/20">
+                                                    EF: {tx.efClassification.replace(/^(EXCLUDE|INCLUDE)_/, "").replace(/_/g, " ")}
+                                                </span>
+                                            )}
                                         </div>
                                         <div className="text-xs text-muted-foreground flex items-center gap-2">
                                             <span>{new Date(tx.timestamp).toLocaleDateString()}</span>
@@ -238,6 +245,7 @@ export default function TransactionsClient() {
                                                     bankName: tx.bankName || "",
                                                     transactionType: tx.transactionType || tx.type,
                                                     goalId: tx.goalId || "",
+                                                    efClassification: tx.efClassification || "AUTO",
                                                     notes: tx.notes || "",
                                                 });
                                                 setIsEditDialogOpen(true);

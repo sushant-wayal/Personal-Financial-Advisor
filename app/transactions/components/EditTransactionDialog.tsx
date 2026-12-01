@@ -27,6 +27,8 @@ export type EditFormData = {
     bankName: string;
     transactionType: string;
     goalId?: string;
+    efClassification?: string;
+    efExcludedReason?: string;
     notes: string;
 };
 
@@ -222,6 +224,29 @@ export function EditTransactionDialog({
                                     {goalOptions.map((g) => (
                                         <SelectItem key={g.id} value={g.id}>{g.title}</SelectItem>
                                     ))}
+                                </SelectContent>
+                            </Select>
+                        </label>
+
+                        <label className="space-y-2">
+                            <Label>EF Burn Classification</Label>
+                            <Select
+                                value={editFormData.efClassification || "AUTO"}
+                                onValueChange={(value: string | null) =>
+                                    setEditFormData({ ...editFormData, efClassification: value || "AUTO" })
+                                }
+                            >
+                                <SelectTrigger className="rounded-lg border border-border bg-background px-3 py-2">
+                                    <SelectValue placeholder="Auto (Smart rules)" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="AUTO">Auto (Smart rules)</SelectItem>
+                                    <SelectItem value="EXCLUDE_ONE_TIME">Exclude: One-time / Relocation</SelectItem>
+                                    <SelectItem value="EXCLUDE_DEPOSIT">Exclude: Refundable Deposit</SelectItem>
+                                    <SelectItem value="EXCLUDE_INVESTMENT">Exclude: Investment</SelectItem>
+                                    <SelectItem value="EXCLUDE_SELF_TRANSFER">Exclude: Self-Transfer</SelectItem>
+                                    <SelectItem value="INCLUDE_RECURRING">Include: Recurring Commitment</SelectItem>
+                                    <SelectItem value="INCLUDE_VARIABLE">Include: Normal Variable Spend</SelectItem>
                                 </SelectContent>
                             </Select>
                         </label>

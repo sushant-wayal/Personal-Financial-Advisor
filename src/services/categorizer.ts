@@ -13,6 +13,8 @@ export const SPENDING_CATEGORIES = [
     "Transport",
     "Bills",
     "Rent",
+    "Family Support",
+    "Maid",
     "Healthcare",
     "Education",
     "Entertainment",
@@ -75,6 +77,9 @@ function heuristicCategory(merchant: string, rawText?: string, transactionType?:
     if (/\bzomato|swiggy|restaurant|cafe|pizza|burger|dominos|mcdonald|starbucks|foods?|farsan|sweets?|bakery|bakers?|dairy|snacks?|juice|tea\b/.test(text)) return { category: "Food", confidence: 0.75, source: "heuristic" };
     if (/\bblinkit|zepto|bigbasket|dmart|grocery|groceries|mart|super\s*market|supermarket|daily needs|traders?|general stores?|kirana|provision|departmental store\b/.test(text)) return { category: "Groceries", confidence: 0.72, source: "heuristic" };
     if (/\b(?:airtel|jio|vi|vodafone|electricity|water\s*bill|gas\s*bill|broadband|wifi|utility)\b/.test(text)) return { category: "Bills", confidence: 0.72, source: "heuristic" };
+    if (/\b(?:rent|landlord|house rent|flat rent|pg rent|apartment rent)\b/.test(text)) return { category: "Rent", confidence: 0.78, source: "heuristic" };
+    if (/\b(?:maid|house\s*help|domestic\s*help|cook|housekeeper)\b/.test(text)) return { category: "Maid", confidence: 0.78, source: "heuristic" };
+    if (/\b(?:family support|home allowance|parents allowance)\b/.test(text)) return { category: "Family Support", confidence: 0.76, source: "heuristic" };
     if (/\bnetflix|spotify|hotstar|prime video|youtube premium|subscription\b/.test(text)) return { category: "Subscription", confidence: 0.76, source: "heuristic" };
     if (/\bamazon|flipkart|myntra|ajio|nykaa|shopping\b/.test(text)) return { category: "Shopping", confidence: 0.72, source: "heuristic" };
     if (/\bgroww|zerodha|mutual fund|sip|nps|stock|demat\b/.test(text)) return { category: "Investment", confidence: 0.78, source: "heuristic" };

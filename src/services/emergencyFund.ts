@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { calculateBurnRate } from "./analytics";
+import { calculateEmergencyFundBurnRate, type EfBurnBreakdown } from "./efBurnRate";
 
 export type EfStrategy = "BALANCED" | "AGGRESSIVE_EF" | "ACCELERATED_GOALS" | "STRICT";
 
@@ -47,6 +48,8 @@ export type EmergencyFundStatus = {
     stockInvestableCarveout: number;
     /** Combined active investable carveout (MF + Stocks) */
     investableCarveout: number;
+    /** Detailed normalized burn-rate breakdown explaining how the EF target was computed */
+    efBreakdown?: EfBurnBreakdown;
 };
 
 export function getEfStrategyRatios(
@@ -83,8 +86,13 @@ export function getEfStrategyRatios(
     }
 }
 
-export async function getEmergencyFundStatus(options?: { burnData?: Awaited<ReturnType<typeof calculateBurnRate>>; goals?: Array<{ targetAmount: number; currentAmount: number }>; profile?: any }): Promise<EmergencyFundStatus> {
-    const [profile, burnData, goals, activeSuggestion] = await Promise.all([
+export async function getEmergencyFundStatus(options?: {
+    burnData?: Awaited<ReturnType<typeof calculateBurnRate>>;
+    efBurnData?: EfBurnBreakdown;
+    goals?: Array<{ targetAmount: number; currentAmount: number }>;
+    profile?: any;
+}): Promise<EmergencyFundStatus> {
+    const [profile, efBurnData, goals, activeSuggestion] = await Promise.all([
         options?.profile ?? prisma.financialProfile.findFirst({
             select: {
                 emergencyFundMonths: true,
@@ -95,7 +103,11 @@ export async function getEmergencyFundStatus(options?: { burnData?: Awaited<Retu
                 salaryCycleDays: true,
             },
         }),
-        options?.burnData ?? calculateBurnRate(),
+        options?.efBurnData
+            ? Promise.resolve(options.efBurnData)
+            : options?.burnData
+                ? Promise.resolve(null)
+                : calculateEmergencyFundBurnRate(),
         options?.goals ?? prisma.goal.findMany({ select: { targetAmount: true, currentAmount: true } }),
         prisma.investmentSuggestion.findFirst({
             where: { status: "ACTIVE" },
@@ -133,11 +145,15 @@ export async function getEmergencyFundStatus(options?: { burnData?: Awaited<Retu
         ? (rawStrategy as EfStrategy)
         : "BALANCED";
 
-    // Use the 3-month rolling burn rate as the best estimate of monthly expenses.
-    // Fall back to profile monthlyExpenses if no transactions exist.
+    // Use normalized EF monthly burn rate (recurring commitments + normalized variable expenses
+    // across a daily-rolling 6-month window including the current month).
+    // Fall back to explicit burnData (for tests) or profile monthlyExpenses if unavailable.
+    const computedMonthlyBurn = efBurnData
+        ? efBurnData.normalizedBurnRate
+        : (options?.burnData?.burnRate ?? 0);
     const avgMonthlyExpenses =
-        burnData.burnRate > 0
-            ? burnData.burnRate
+        computedMonthlyBurn > 0
+            ? computedMonthlyBurn
             : Math.max(0, profile?.monthlyExpenses ?? 0);
 
     const targetAmount = targetMonths * avgMonthlyExpenses;
@@ -261,5 +277,6 @@ export async function getEmergencyFundStatus(options?: { burnData?: Awaited<Retu
         mfInvestableCarveout: Math.round(mfInvestableCarveout),
         stockInvestableCarveout: Math.round(stockInvestableCarveout),
         investableCarveout: Math.round(investableCarveout),
+        efBreakdown: efBurnData ?? undefined,
     };
 }

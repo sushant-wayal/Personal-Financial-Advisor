@@ -6,6 +6,7 @@ import {
     StatusBar,
     StyleSheet,
     Text,
+    TextInput,
     View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -24,6 +25,8 @@ type Subscription = {
     interval: string;
     nextCharge?: string | null;
     active: boolean;
+    includeInEf?: boolean;
+    monthlyEquivalent?: number;
 };
 
 function apiUrl(path: string) {
@@ -65,7 +68,18 @@ async function detectSubscriptions() {
     return payload.detected;
 }
 
-async function updateSubscription(id: string, data: Partial<Pick<Subscription, "merchant" | "amount" | "interval" | "nextCharge" | "active">>) {
+async function createSubscription(data: { merchant: string; amount: number; interval: string; includeInEf: boolean }) {
+    const res = await fetch(apiUrl("/api/subscriptions"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+    });
+    const payload = await res.json();
+    if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to add recurring commitment");
+    return payload.subscription as Subscription;
+}
+
+async function updateSubscription(id: string, data: Partial<Pick<Subscription, "merchant" | "amount" | "interval" | "nextCharge" | "active" | "includeInEf">>) {
     const res = await fetch(apiUrl("/api/subscriptions"), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -97,6 +111,11 @@ export default function SubscriptionsScreen() {
     const [deletingId, setDeletingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Subscription | null>(null);
+    const [showAdd, setShowAdd] = useState(false);
+    const [newMerchant, setNewMerchant] = useState("");
+    const [newAmount, setNewAmount] = useState("");
+    const [newInterval, setNewInterval] = useState("monthly");
+    const [savingNew, setSavingNew] = useState(false);
 
     const load = useCallback(async (force = false) => {
         setError(null);
@@ -164,6 +183,48 @@ export default function SubscriptionsScreen() {
         }
     }
 
+    async function toggleIncludeInEf(item: Subscription) {
+        setTogglingId(item.id);
+        setError(null);
+        try {
+            const updated = await updateSubscription(item.id, { includeInEf: item.includeInEf === false });
+            setSubscriptions((current) => current.map((subscription) => (subscription.id === updated.id ? updated : subscription)));
+            clearClientCache();
+        } catch (e: unknown) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setTogglingId(null);
+        }
+    }
+
+    async function handleAddCommitment() {
+        const amt = Number(newAmount);
+        if (!newMerchant.trim() || !Number.isFinite(amt) || amt <= 0) {
+            setError("Enter a valid payee name and positive amount.");
+            return;
+        }
+        setSavingNew(true);
+        setError(null);
+        try {
+            const created = await createSubscription({
+                merchant: newMerchant.trim(),
+                amount: amt,
+                interval: newInterval,
+                includeInEf: true,
+            });
+            setSubscriptions((current) => [...current, created]);
+            setNewMerchant("");
+            setNewAmount("");
+            setNewInterval("monthly");
+            setShowAdd(false);
+            clearClientCache();
+        } catch (e: unknown) {
+            setError(e instanceof Error ? e.message : String(e));
+        } finally {
+            setSavingNew(false);
+        }
+    }
+
     async function removeSubscription() {
         if (!deleteTarget) return;
         setDeletingId(deleteTarget.id);
@@ -208,8 +269,52 @@ export default function SubscriptionsScreen() {
                             <Pressable style={({ pressed }) => [styles.primaryButton, pressed ? styles.pressed : null]} onPress={() => void runDetect()} disabled={detecting}>
                                 {detecting ? <Skeleton width={52} height={14} radius={7} /> : <Text style={styles.primaryButtonText}>Detect</Text>}
                             </Pressable>
+                            <Pressable style={({ pressed }) => [styles.secondaryButton, pressed ? styles.pressed : null]} onPress={() => setShowAdd((v) => !v)}>
+                                <Text style={styles.secondaryButtonText}>{showAdd ? "CANCEL" : "+ ADD"}</Text>
+                            </Pressable>
                         </View>
                     </View>
+
+                    {showAdd ? (
+                        <View style={styles.card}>
+                            <Text style={styles.merchant}>Add Recurring Commitment</Text>
+                            <TextInput
+                                value={newMerchant}
+                                onChangeText={setNewMerchant}
+                                placeholder="e.g. Flat Rent, Family Support, Maid"
+                                placeholderTextColor="#8e9192"
+                                style={styles.addInput}
+                            />
+                            <TextInput
+                                value={newAmount}
+                                onChangeText={setNewAmount}
+                                placeholder="Amount"
+                                placeholderTextColor="#8e9192"
+                                keyboardType="numeric"
+                                style={styles.addInput}
+                            />
+                            <View style={styles.intervalRow}>
+                                {["weekly", "biweekly", "monthly", "quarterly", "annual"].map((cadence) => (
+                                    <Pressable
+                                        key={cadence}
+                                        onPress={() => setNewInterval(cadence)}
+                                        style={[styles.intervalChip, newInterval === cadence ? styles.intervalChipActive : null]}
+                                    >
+                                        <Text style={[styles.intervalChipText, newInterval === cadence ? styles.intervalChipTextActive : null]}>
+                                            {cadence}
+                                        </Text>
+                                    </Pressable>
+                                ))}
+                            </View>
+                            <Pressable
+                                style={({ pressed }) => [styles.primaryButton, pressed ? styles.pressed : null]}
+                                onPress={() => void handleAddCommitment()}
+                                disabled={savingNew}
+                            >
+                                <Text style={styles.primaryButtonText}>{savingNew ? "SAVING..." : "SAVE COMMITMENT"}</Text>
+                            </Pressable>
+                        </View>
+                    ) : null}
 
                     <View style={styles.summaryRow}>
                         <Text style={styles.summaryText}>{activeCount} active</Text>
@@ -235,10 +340,18 @@ export default function SubscriptionsScreen() {
                                             <Text style={[styles.amount, !item.active ? styles.amountMuted : null]}>{formatCurrency(item.amount)}</Text>
                                             <View style={styles.dividerDot} />
                                             <Text style={styles.interval}>{item.interval}</Text>
+                                            {item.interval !== "monthly" && item.monthlyEquivalent ? (
+                                                <Text style={styles.interval}>({formatCurrency(item.monthlyEquivalent)}/mo)</Text>
+                                            ) : null}
                                         </View>
-                                        <Text style={styles.nextCharge}>Next: {formatDate(item.nextCharge)}</Text>
+                                        <Text style={styles.nextCharge}>
+                                            Next: {formatDate(item.nextCharge)} • {item.includeInEf !== false ? "EF Included" : "EF Excluded"}
+                                        </Text>
                                     </View>
                                     <View style={styles.actionRow}>
+                                        <Pressable style={({ pressed }) => [styles.toggleButton, styles.efButton, pressed ? styles.pressed : null]} onPress={() => void toggleIncludeInEf(item)} disabled={togglingId === item.id}>
+                                            <Text style={styles.efButtonText}>{item.includeInEf !== false ? "EF ON" : "EF OFF"}</Text>
+                                        </Pressable>
                                         <Pressable style={({ pressed }) => [styles.toggleButton, item.active ? styles.disableButton : styles.enableButton, pressed ? styles.pressed : null]} onPress={() => void toggleActive(item)} disabled={togglingId === item.id}>
                                             {togglingId === item.id ? <Skeleton width={56} height={14} radius={7} /> : <Text style={[styles.toggleButtonText, item.active ? styles.disableButtonText : styles.enableButtonText]}>{item.active ? "DISABLE" : "ENABLE"}</Text>}
                                         </Pressable>
@@ -390,4 +503,29 @@ const styles = StyleSheet.create({
     emptyText: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12), lineHeight: 18, textAlign: "center" },
     summaryRow: { flexDirection: "row", justifyContent: "space-between", paddingTop: 6 },
     summaryText: { color: "#8e9192", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.1, textTransform: "uppercase" },
+    addInput: {
+        height: 44,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: "#444748",
+        backgroundColor: "#131313",
+        color: "#ffffff",
+        paddingHorizontal: 12,
+        fontFamily: "Inter",
+        fontSize: fs(14),
+    },
+    intervalRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    intervalChip: {
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: "#444748",
+        backgroundColor: "#131313",
+    },
+    intervalChipActive: { borderColor: "#ffffff", backgroundColor: "#2a2a2a" },
+    intervalChipText: { color: "#8e9192", fontFamily: "JetBrains Mono", fontSize: fs(11) },
+    intervalChipTextActive: { color: "#ffffff", fontWeight: "700" },
+    efButton: { borderColor: "#fbbf24", backgroundColor: "rgba(251,191,36,0.08)" },
+    efButtonText: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.1, fontWeight: "700" },
 });

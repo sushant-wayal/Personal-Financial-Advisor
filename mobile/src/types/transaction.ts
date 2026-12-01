@@ -15,6 +15,8 @@ export type Transaction = {
   category?: { id?: string; name?: string } | null;
   goalId?: string | null;
   goal?: { id?: string; title?: string } | null;
+  efClassification?: string | null;
+  efExcludedReason?: string | null;
 };
 
 export type TransactionFilters = {

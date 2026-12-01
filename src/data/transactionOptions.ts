@@ -5,6 +5,8 @@ export const FALLBACK_CATEGORIES = [
     "Transport",
     "Bills",
     "Rent",
+    "Family Support",
+    "Maid",
     "Healthcare",
     "Education",
     "Entertainment",

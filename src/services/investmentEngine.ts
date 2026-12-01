@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { INVESTMENT_DEFAULTS, FinancialPhase } from "../config/investmentDefaults";
 import { calculateBurnRate, calculateRunway } from "./analytics";
+import { calculateEmergencyFundBurnRate } from "./efBurnRate";
 import { CREDIT_TYPES } from "./balance";
 import { clamp } from "./shared/math";
 import { daysBetween } from "./shared/dates";
@@ -470,14 +471,16 @@ export async function getOrGenerateInvestmentSuggestion(options?: { burnData?: A
     const cycleDays = cycleInfo.cycleDays;
 
     // Compute live dynamic cycle data in parallel
-    const [surplusComp, runway, burnData] = await Promise.all([
+    const [surplusComp, runway, burnData, efBurn] = await Promise.all([
         computeSurplus(cycleDays),
         calculateRunway(options),
         options?.burnData ?? calculateBurnRate(),
+        options?.burnData ? Promise.resolve(null) : calculateEmergencyFundBurnRate(),
     ]);
 
     const efTargetMonths = Math.max(3, config.profile?.emergencyFundMonths ?? 6);
-    const avgMonthlyExpenses = burnData.burnRate > 0 ? burnData.burnRate : (config.profile?.monthlyExpenses ?? 0);
+    const efMonthlyBasis = efBurn && efBurn.normalizedBurnRate > 0 ? efBurn.normalizedBurnRate : burnData.burnRate;
+    const avgMonthlyExpenses = efMonthlyBasis > 0 ? efMonthlyBasis : (config.profile?.monthlyExpenses ?? 0);
     const efTargetAmount = efTargetMonths * avgMonthlyExpenses;
     const currentBalance = config.profile?.balance ?? 0;
     const efComplete = currentBalance >= efTargetAmount && efTargetAmount > 0;

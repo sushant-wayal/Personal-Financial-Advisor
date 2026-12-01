@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "../lib/prisma";
 import { TransactionListResponse } from "../types/transactions";
+import { getEfTxOverrides } from "./efOverrides";
 
 export type TransactionSortField = "date" | "amount" | "merchant" | "category" | "type";
 export type TransactionSort = { id: TransactionSortField; desc: boolean };
@@ -211,7 +212,7 @@ export async function getTransactions(input: TransactionQueryInput): Promise<Tra
     const orderBy = buildOrderBy(input.sort);
 
     try {
-        const [data, total] = await Promise.all([
+        const [data, total, efOverrides] = await Promise.all([
             prisma.transaction.findMany({
                 where,
                 orderBy,
@@ -247,12 +248,22 @@ export async function getTransactions(input: TransactionQueryInput): Promise<Tra
                 },
             }),
             prisma.transaction.count({ where }),
+            getEfTxOverrides(),
         ]);
+
+        const enrichedData = data.map((tx) => {
+            const override = efOverrides[tx.id];
+            return {
+                ...tx,
+                efClassification: override?.classification ?? null,
+                efExcludedReason: override?.reason ?? null,
+            };
+        });
 
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
         return {
-            data,
+            data: enrichedData,
             total,
             page,
             pageSize,

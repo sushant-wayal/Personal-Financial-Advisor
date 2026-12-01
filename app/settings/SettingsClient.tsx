@@ -361,7 +361,7 @@ export default function SettingsClient() {
                                 {efStatus && (
                                     <div className="space-y-3 pt-3 border-t border-white/5">
                                         <div className="flex items-center justify-between text-xs">
-                                            <span className="text-slate-400">Monthly Expenses</span>
+                                            <span className="text-slate-400">Normalized Monthly Burn (EF Basis)</span>
                                             <span className="font-mono text-slate-200">{formatCurrency(efStatus.avgMonthlyExpenses, currency)}</span>
                                         </div>
                                         <div className="flex items-center justify-between text-xs">

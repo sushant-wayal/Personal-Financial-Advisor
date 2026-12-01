@@ -526,6 +526,7 @@ export default function GoalsScreen() {
         onViewAll={() => setView("all")}
         onAdd={openCreateSheet}
         onRefreshAdvisor={() => void refreshAdvisorRecommendations()}
+        onRefreshEf={() => { clearClientCache(); void refresh(); }}
         onSelect={(goal) => { setSelectedGoalId(goal.id); setView("detail"); }}
       />
     );
@@ -588,6 +589,7 @@ function DashboardView({
   onViewAll,
   onAdd,
   onRefreshAdvisor,
+  onRefreshEf,
   onSelect,
 }: {
   goals: Goal[];
@@ -600,6 +602,7 @@ function DashboardView({
   onViewAll: () => void;
   onAdd: () => void;
   onRefreshAdvisor: () => void;
+  onRefreshEf: () => void;
   onSelect: (goal: Goal) => void;
 }) {
   const { width } = useWindowDimensions();
@@ -634,7 +637,10 @@ function DashboardView({
       </View>
 
       <View style={{ marginTop: -24 }}>
-        <EmergencyFundWidget ef={overview?.emergencyFund} />
+        <EmergencyFundWidget
+          ef={overview?.emergencyFund}
+          onUpdated={onRefreshEf}
+        />
       </View>
 
       <InvestmentWidget suggestion={(overview as any)?.investmentSuggestion} />

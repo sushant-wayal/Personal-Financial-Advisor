@@ -67,6 +67,13 @@ export function TransactionItem({
               <Text style={styles.goalBadgeText}>{item.goal.title}</Text>
             </View>
           ) : null}
+          {item.efClassification && item.efClassification !== "AUTO" ? (
+            <View style={styles.efBadge}>
+              <Text style={styles.efBadgeText}>
+                EF: {item.efClassification.replace(/^(EXCLUDE|INCLUDE)_/, "").replace(/_/g, " ")}
+              </Text>
+            </View>
+          ) : null}
           {category ? <Text style={styles.metaText}>{category}</Text> : null}
           {method ? (
             <View style={styles.metaItem}>
@@ -186,6 +193,20 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
     color: "#7dffa2",
+    letterSpacing: 0.3,
+  },
+  efBadge: {
+    backgroundColor: "rgba(251, 191, 36, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.25)",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  efBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: "#fbbf24",
     letterSpacing: 0.3,
   },
   clubCheckbox: {

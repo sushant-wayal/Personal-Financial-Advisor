@@ -7,6 +7,7 @@ import {
     handleGoalSpendingTransition,
     revertGoalSpending,
 } from "../../../../src/services/goalSpending";
+import { removeEfTxOverrides, setEfTxOverride } from "../../../../src/services/efOverrides";
 
 type UpdateBody = {
     merchant?: string;
@@ -18,6 +19,8 @@ type UpdateBody = {
     transactionType?: string;
     goalId?: string | null;
     notes?: string | null;
+    efClassification?: string | null;
+    efExcludedReason?: string | null;
 };
 
 function cleanOptional(value: unknown) {
@@ -101,6 +104,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             newIsEligible: newEligible,
         });
 
+        if (body.efClassification !== undefined || body.efExcludedReason !== undefined) {
+            await setEfTxOverride(id, {
+                classification: body.efClassification ?? "AUTO",
+                reason: body.efExcludedReason ?? null,
+            });
+        }
+
         return NextResponse.json({ ok: true, transaction: tx });
     } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
@@ -124,6 +134,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
         const impact = getTransactionImpact(existing.amount, existing.type, existing.transactionType);
         await updateProfileBalanceBy(-impact);
+        await removeEfTxOverrides([id]);
         return NextResponse.json({ ok: true });
     } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
