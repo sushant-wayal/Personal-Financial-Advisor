@@ -43,6 +43,10 @@ export async function POST(
 
         const data = await req.json();
 
+        if ((type === "pPFAccount" || type === "ePFAccount") && data.currentBalance !== undefined && data.currentWorth === undefined) {
+            data.currentWorth = data.currentBalance;
+        }
+
         // Dynamically call the correct prisma model
         // @ts-expect-error - dynamic model name in prisma
         const created = await prisma[type].create({

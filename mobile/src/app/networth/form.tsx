@@ -98,7 +98,10 @@ export default function NetWorthFormScreen() {
         const initForm = { ...item };
         config.fields.forEach(f => {
            if (f.type === "date" && initForm[f.name]) {
-             initForm[f.name] = new Date(initForm[f.name]).toISOString().split('T')[0];
+             const rawDate = String(initForm[f.name]);
+             initForm[f.name] = /^\d{4}-\d{2}-\d{2}/.test(rawDate)
+               ? rawDate.slice(0, 10)
+               : new Date(rawDate).toISOString().split('T')[0];
            }
         });
         // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -128,7 +131,7 @@ export default function NetWorthFormScreen() {
       for (const field of config.fields) {
         let val = form[field.name];
         
-        if (val === undefined || val === "") {
+        if (val === undefined || val === null || val === "") {
           if (field.required) {
             showWarning("Missing Field", `${field.label} is required.`);
             setLoading(false);
@@ -239,7 +242,7 @@ export default function NetWorthFormScreen() {
         {field.description && <Text style={styles.description}>{field.description}</Text>}
         <TextInput
           style={styles.input}
-          value={field.type === "number" ? formatIndianAmountInput(value !== undefined ? String(value) : "") : (value !== undefined ? String(value) : "")}
+          value={field.type === "number" ? formatIndianAmountInput(value != null ? String(value) : "") : (value != null ? String(value) : "")}
           onChangeText={(text) => handleChange(field.name, field.type === "number" ? parseIndianAmountInput(text) : text)}
           placeholder={field.type === "number" ? "0" : "Enter value"}
           placeholderTextColor="rgba(255,255,255,0.3)"

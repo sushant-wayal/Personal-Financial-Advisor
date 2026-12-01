@@ -7,22 +7,22 @@ export async function GET() {
     try {
         const rawRes = await prisma.$queryRaw<Array<{ data: any }>>`
             SELECT json_build_object(
-                'ppf', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "currentWorth", "currentBalance", "currentInterestRate" FROM "PPFAccount") t),
-                'epf', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "currentWorth", "currentBalance", "currentInterestRate" FROM "EPFAccount") t),
-                'fd', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "bankName", "currentWorth", "principalAmount", "annualInterestRate", "payoutType", "maturityDate" FROM "FDAccount") t),
-                'rd', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "bankName", "currentWorth", "currentTotalDeposits", "monthlyDepositAmount", "annualInterestRate", "maturityDate" FROM "RDAccount") t),
-                'vehicle', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "type", "brand", "modelName", "variant", "manufacturingYear", "fuelType", "currentWorth", "purchasePrice" FROM "VehicleAsset") t),
-                'plot', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "locality", "city", "state", "country", "area", "areaUnit", "currentWorth", "purchasePrice" FROM "PlotAsset") t),
-                'independentProperty', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "locality", "city", "state", "country", "builtUpArea", "landArea", "landAreaUnit", "currentWorth", "purchasePrice" FROM "IndependentPropertyAsset") t),
-                'apartment', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "projectName", "builder", "bhk", "builtUpArea", "locality", "city", "currentWorth", "purchasePrice" FROM "ApartmentAsset") t),
-                'jewellery', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "metalType", "purity", "netWeight", "weightUnit", "currentWorth", "purchasePrice" FROM "JewelleryAsset") t),
-                'receivable', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "name", "category", "principalAmount", "interestRate", "expectedReturnDate", "currentWorth" FROM "ReceivableAsset") t),
-                'loan', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "loanType", "outstandingBalance", "interestRate", "emiAmount", "emiDebitDate" FROM "LoanLiability") t),
-                'creditCard', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "currentOutstanding", "paymentDueDay", "annualInterestRate", "statementGenerationDay" FROM "CreditCardLiability") t),
-                'bnpl', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "provider", "currentOutstanding", "monthlyInstallment", "paymentDueDay" FROM "BnplLiability") t),
-                'borrowed', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "lenderName", "outstandingAmount", "interestRate", "repaymentFrequency" FROM "BorrowedLiability") t),
-                'mutualFund', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "schemeName", "schemeCode", "isin", "planType", "option", "currentWorth", "currentUnits", "currentNav" FROM "MutualFund") t),
-                'stock', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "symbol", "exchange", "currentWorth", "currentQuantity", "currentPrice" FROM "Stock") t),
+                'ppf', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "PPFAccount") t),
+                'epf', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "EPFAccount") t),
+                'fd', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "FDAccount") t),
+                'rd', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "RDAccount") t),
+                'vehicle', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "VehicleAsset") t),
+                'plot', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "PlotAsset") t),
+                'independentProperty', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "IndependentPropertyAsset") t),
+                'apartment', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "ApartmentAsset") t),
+                'jewellery', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "JewelleryAsset") t),
+                'receivable', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "ReceivableAsset") t),
+                'loan', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "LoanLiability") t),
+                'creditCard', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "CreditCardLiability") t),
+                'bnpl', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "BnplLiability") t),
+                'borrowed', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "BorrowedLiability") t),
+                'mutualFund', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "schemeName", "schemeCode", "isin", "planType", "option", "currentUnits", "currentNav", "currentWorth", "minInvestment", "setupDate", "createdAt", "updatedAt" FROM "MutualFund") t),
+                'stock', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "symbol", "exchange", "currentQuantity", "currentPrice", "currentWorth", "avgBuyPrice", "investedAmount", "setupDate", "createdAt", "updatedAt" FROM "Stock") t),
                 'balance', (SELECT COALESCE((SELECT "balance" FROM "FinancialProfile" LIMIT 1), 0))
             ) as data;
         `;

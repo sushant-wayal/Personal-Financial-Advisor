@@ -43,6 +43,10 @@ export async function PUT(
 
         const data = await req.json();
 
+        if ((type === "pPFAccount" || type === "ePFAccount") && data.currentBalance !== undefined && data.currentWorth === undefined) {
+            data.currentWorth = data.currentBalance;
+        }
+
         // @ts-expect-error - dynamic model name in prisma
         const updated = await prisma[type].update({
             where: { id },
