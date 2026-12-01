@@ -323,8 +323,10 @@ export default function NetWorthScreen() {
         <Pressable onPress={() => router.back()} style={styles.backButton}>
           <MaterialIcons name="arrow-back" size={24} color="#fff" />
         </Pressable>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={styles.headerTitle}>Net Worth Portfolio</Text>
+        <View style={styles.headerCenter}>
+          <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">
+            Net Worth Portfolio
+          </Text>
           <LiveMarketBadge isOpen={marketStatus?.isOpen} session={marketStatus?.session} />
         </View>
         <Pressable 
@@ -526,13 +528,26 @@ const styles = StyleSheet.create({
     flexDirection: "row", 
     alignItems: "center", 
     justifyContent: "space-between", 
-    paddingHorizontal: 20, 
-    paddingVertical: 14,
+    gap: 10,
+    paddingHorizontal: 16, 
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: "rgba(255,255,255,0.06)",
     backgroundColor: "#0e0e0e"
   },
-  backButton: { padding: 4 },
+  backButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  headerCenter: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+    gap: 4,
+  },
   headerTitle: { fontSize: 18, color: "#fff", fontWeight: "700", fontFamily: "Hanken Grotesk" },
   headerAddBtn: { 
     width: 36, 
@@ -540,7 +555,8 @@ const styles = StyleSheet.create({
     borderRadius: 18, 
     backgroundColor: "#818cf8", 
     alignItems: "center", 
-    justifyContent: "center" 
+    justifyContent: "center",
+    flexShrink: 0,
   },
   scroll: { flex: 1 },
   scrollContent: { padding: 16 },

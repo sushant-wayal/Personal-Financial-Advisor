@@ -103,7 +103,7 @@ export function LiveMarketBadge({
     return (
       <View style={[styles.badge, styles.liveBadge]}>
         <View style={styles.liveDot} />
-        <Text style={styles.liveText}>LIVE NSE</Text>
+        <Text style={styles.liveText} numberOfLines={1}>LIVE NSE</Text>
       </View>
     );
   }
@@ -111,7 +111,7 @@ export function LiveMarketBadge({
   return (
     <View style={[styles.badge, styles.closedBadge]}>
       <View style={styles.closedDot} />
-      <Text style={styles.closedText}>
+      <Text style={styles.closedText} numberOfLines={1}>
         {session === "PRE_OPEN" ? "PRE-OPEN" : "MARKET CLOSED"}
       </Text>
     </View>
@@ -158,6 +158,7 @@ const styles = StyleSheet.create({
   badge: {
     flexDirection: "row",
     alignItems: "center",
+    flexShrink: 0,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
