@@ -228,7 +228,11 @@ export async function calculateCapitalAllocation(
   // 9. Portfolio Risk & Drawdown Throttle Factor (D_f)
   let riskSnapshot: PortfolioRiskSnapshot | null = null;
   try {
-    riskSnapshot = await calculateDrawdown();
+    riskSnapshot = await calculateDrawdown({
+      cyclePool: cycleStockTradingPool,
+      remainingCycleCash: remainingCycleStockBalance,
+      cycleStartDate: currentCycleSuggestion?.createdAt ? new Date(currentCycleSuggestion.createdAt) : undefined,
+    });
   } catch (err) {
     console.warn("[stockRisk] Failed to calculate drawdown, using default safe snapshot:", err);
   }
@@ -443,42 +447,131 @@ function createBlockedAllocation(
 // ─── Drawdown Management ────────────────────────────────────────────────────
 
 /**
- * Calculate portfolio drawdown from the equity peak.
+ * Calculate live direct-equity portfolio drawdown from equity peak (segregated from paper trading).
+ * Accounts for open-position cost basis, unrealized P&L, and current-cycle realized P&L so
+ * buying or profitably selling shares does not trigger artificial drawdowns.
  */
-export async function calculateDrawdown(): Promise<PortfolioRiskSnapshot> {
+export async function calculateDrawdown(cycleContext?: {
+  cyclePool?: number;
+  remainingCycleCash?: number;
+  cycleStartDate?: Date;
+}): Promise<PortfolioRiskSnapshot> {
   const now = new Date();
 
-  // Get current stock portfolio value
-  const stocks = await prisma.stock.findMany({
-    where: { currentQuantity: { gt: 0 } },
-  });
+  const stocks = prisma.stock
+    ? await prisma.stock.findMany({
+        where: { currentQuantity: { gt: 0 } },
+      })
+    : [];
 
-  const stockValue = stocks.reduce((sum, s) => sum + (s.currentWorth ?? 0), 0);
+  let stockValue = 0;
+  let totalInvested = 0;
+  for (const s of stocks) {
+    const val = s.currentWorth ?? ((s.currentPrice ?? 0) * s.currentQuantity);
+    const cost = (s.investedAmount != null && s.investedAmount > 0)
+      ? s.investedAmount
+      : (s.avgBuyPrice != null && s.avgBuyPrice > 0 ? s.avgBuyPrice * s.currentQuantity : val);
+    stockValue += val;
+    totalInvested += cost;
+  }
 
-  // Get paper portfolio value
-  const paperPortfolio = await prisma.stockPaperPortfolio.findFirst({
-    where: { isActive: true },
-    include: { trades: { where: { status: "OPEN" } } },
-  });
+  let cyclePool = cycleContext?.cyclePool;
+  let remainingCycleCash = cycleContext?.remainingCycleCash;
+  let cycleStartDate = cycleContext?.cycleStartDate;
 
-  const paperValue = paperPortfolio
-    ? paperPortfolio.virtualCash + paperPortfolio.trades.reduce((sum, t) => sum + t.entryPrice * t.quantity, 0)
-    : 0;
+  if (cyclePool === undefined || remainingCycleCash === undefined) {
+    const latestSuggestion = (prisma as unknown as {
+      investmentSuggestion?: {
+        findFirst: (args: unknown) => Promise<{
+          totalStockInvestable?: number | null;
+          remainingStockBalance?: number | null;
+          createdAt?: Date;
+        } | null>;
+      };
+    }).investmentSuggestion?.findFirst
+      ? await prisma.investmentSuggestion.findFirst({ orderBy: { createdAt: "desc" } })
+      : null;
 
-  const currentEquity = stockValue + paperValue;
+    cyclePool = cyclePool ?? (latestSuggestion?.totalStockInvestable ?? 0);
+    remainingCycleCash = remainingCycleCash ?? (latestSuggestion?.remainingStockBalance ?? cyclePool);
+    cycleStartDate = cycleStartDate ?? (latestSuggestion?.createdAt ? new Date(latestSuggestion.createdAt) : undefined);
+  }
 
-  // Get last recorded peak, or use current equity as the initial peak
+  // Include realized P&L from closed SELL trades in the current cycle so real losses still count
+  let cycleRealizedPnl = 0;
+  const recItemModel = (prisma as unknown as {
+    stockRecommendationItem?: typeof prisma.stockRecommendationItem;
+  }).stockRecommendationItem;
+
+  if (recItemModel?.findMany) {
+    const sinceDate = cycleStartDate ?? new Date(now.getTime() - 33 * 24 * 60 * 60 * 1000);
+    const soldItems = await recItemModel.findMany({
+      where: {
+        type: "SELL",
+        status: "SOLD",
+        createdAt: { gte: sinceDate },
+      },
+    });
+
+    for (const item of soldItems) {
+      try {
+        const detail = JSON.parse(item.detail || "{}") as Record<string, unknown>;
+        const avgCost = Number(detail.averageCost || 0);
+        const execPrice = Number(detail.executedPrice || 0);
+        const soldQty = Number(detail.soldQuantity || detail.sellQuantity || 0);
+        const brokerage = Number(detail.brokerage || 0);
+        const estPnl = detail.realizedPnlEstimate != null ? Number(detail.realizedPnlEstimate) : null;
+
+        if (avgCost > 0 && execPrice > 0 && soldQty > 0) {
+          cycleRealizedPnl += (execPrice - avgCost) * soldQty - brokerage;
+        } else if (estPnl != null && Number.isFinite(estPnl)) {
+          cycleRealizedPnl += estPnl - brokerage;
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+  }
+
+  const unrealizedPnl = stockValue - totalInvested;
+  const currentEquity = Math.max(0, stockValue + (remainingCycleCash ?? 0));
+  const openPositionCount = stocks.length;
+
   const lastSnapshot = await prisma.stockPortfolioRiskSnapshot.findFirst({
     orderBy: { snapshotAt: "desc" },
   });
 
-  const equityPeak = lastSnapshot
-    ? Math.max(lastSnapshot.equityPeak, currentEquity)
-    : currentEquity;
+  let equityPeak = 0;
+  let drawdownPct = 0;
 
-  const drawdownPct = (equityPeak > 0 && currentEquity > 0)
-    ? Math.max(0, ((equityPeak - currentEquity) / equityPeak) * 100)
-    : 0;
+  if (openPositionCount === 0) {
+    // No open risk: profitable or flat exits have 0% drawdown; only net cycle realized losses register
+    if (cycleRealizedPnl < 0) {
+      const lossBase = Math.max(cyclePool ?? 0, Math.abs(cycleRealizedPnl));
+      equityPeak = lossBase;
+      drawdownPct = lossBase > 0 ? Math.min(100, (Math.abs(cycleRealizedPnl) / lossBase) * 100) : 0;
+    } else {
+      equityPeak = currentEquity;
+      drawdownPct = 0;
+    }
+  } else {
+    const tradingBase = Math.max(cyclePool ?? 0, totalInvested + (remainingCycleCash ?? 0), totalInvested);
+    const trackedEquity = Math.max(0, tradingBase + unrealizedPnl + cycleRealizedPnl);
+
+    // Re-anchor peak when position count changes or when upgrading from legacy snapshots that included ₹1L paper cash
+    const canReusePriorPeak =
+      lastSnapshot !== null &&
+      lastSnapshot.openPositionCount === openPositionCount &&
+      lastSnapshot.equityPeak <= tradingBase * 3;
+
+    equityPeak = canReusePriorPeak && lastSnapshot
+      ? Math.max(lastSnapshot.equityPeak, tradingBase, trackedEquity)
+      : Math.max(tradingBase, trackedEquity);
+
+    drawdownPct = equityPeak > 0
+      ? Math.max(0, ((equityPeak - trackedEquity) / equityPeak) * 100)
+      : 0;
+  }
 
   let drawdownStatus: PortfolioRiskSnapshot["drawdownStatus"] = "NORMAL";
   if (drawdownPct >= RISK_CONFIG.drawdownHaltPct) {
@@ -489,14 +582,14 @@ export async function calculateDrawdown(): Promise<PortfolioRiskSnapshot> {
     drawdownStatus = "WARNING";
   }
 
-  // Sector and position concentration
+  // Sector and position concentration against effective sizing base
   const sectorConcentration: Record<string, number> = {};
   const positionConcentration: Record<string, number> = {};
-  const totalValue = currentEquity || 1;
+  const concentrationBase = Math.max(10000, currentEquity);
 
   for (const stock of stocks) {
     const value = stock.currentWorth ?? 0;
-    const pct = (value / totalValue) * 100;
+    const pct = (value / concentrationBase) * 100;
     positionConcentration[stock.symbol] = pct;
 
     const sector = getSector(stock.symbol);
@@ -505,16 +598,16 @@ export async function calculateDrawdown(): Promise<PortfolioRiskSnapshot> {
 
   const snapshot: PortfolioRiskSnapshot = {
     timestamp: now,
-    equityPeak,
-    currentEquity,
+    equityPeak: Math.round(equityPeak * 100) / 100,
+    currentEquity: Math.round(currentEquity * 100) / 100,
     drawdownPct: Math.round(drawdownPct * 100) / 100,
     drawdownStatus,
-    directEquityExposurePct: stockValue > 0 ? 100 : 0,
-    totalEstimatedEquityExposurePct: 0, // Would include MF look-through if available
+    directEquityExposurePct: currentEquity > 0 ? Math.round((stockValue / currentEquity) * 1000) / 10 : 0,
+    totalEstimatedEquityExposurePct: 0,
     sectorConcentration,
     positionConcentration,
-    openPositionCount: stocks.filter((s) => s.currentQuantity > 0).length,
-    cashPct: 0,
+    openPositionCount,
+    cashPct: currentEquity > 0 ? Math.round(((remainingCycleCash ?? 0) / currentEquity) * 1000) / 10 : 100,
   };
 
   // Persist snapshot
