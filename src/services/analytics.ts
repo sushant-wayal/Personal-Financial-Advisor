@@ -557,7 +557,7 @@ export async function getUnifiedDashboardOverview() {
                             COALESCE((SELECT SUM(COALESCE("currentWorth", "purchasePrice", 0)) FROM "JewelleryAsset"), 0) +
                             COALESCE((SELECT SUM(COALESCE("currentWorth", "principalAmount", 0)) FROM "ReceivableAsset"), 0) +
                             COALESCE((SELECT SUM(COALESCE("currentWorth", COALESCE("currentUnits", 0) * COALESCE("currentNav", 0), 0)) FROM "MutualFund"), 0) +
-                            COALESCE((SELECT SUM(COALESCE("currentWorth", COALESCE("currentQuantity", 0) * COALESCE("currentPrice", 0), 0)) FROM "Stock"), 0)
+                            COALESCE((SELECT SUM(COALESCE("currentWorth", COALESCE("currentQuantity", 0) * COALESCE("currentPrice", 0), 0)) FROM "Stock" WHERE "currentQuantity" > 0), 0)
                         ) AS assets,
                         (
                             COALESCE((SELECT SUM("outstandingBalance") FROM "LoanLiability"), 0) +

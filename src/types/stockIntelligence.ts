@@ -275,12 +275,14 @@ export type PositionSize = {
 
 export type RecommendationType = "BUY" | "HOLD" | "SELL";
 
+export type RecommendationStatus = "PENDING" | "INVESTED" | "SKIPPED" | "SOLD";
+
 export type BuyRecommendation = {
   id?: string;
   type: "BUY";
   symbol: string;
   exchange: string;
-  status?: "PENDING" | "INVESTED" | "SKIPPED";
+  status?: RecommendationStatus;
   investedAt?: Date | string | null;
   investedAmount?: number | null;
   executedPrice?: number | null;
@@ -318,7 +320,7 @@ export type HoldRecommendation = {
   type: "HOLD";
   symbol: string;
   exchange: string;
-  status?: "PENDING" | "INVESTED" | "SKIPPED";
+  status?: RecommendationStatus;
   investedAt?: Date | string | null;
   investedAmount?: number | null;
   timestamp: Date;
@@ -346,7 +348,7 @@ export type SellRecommendation = {
   type: "SELL";
   symbol: string;
   exchange: string;
-  status?: "PENDING" | "INVESTED" | "SKIPPED";
+  status?: RecommendationStatus;
   investedAt?: Date | string | null;
   investedAmount?: number | null;
   timestamp: Date;

@@ -47,7 +47,9 @@ describe("Networth EPF API routes", () => {
         const body = await res.json();
 
         const sqlStrings = mockPrisma.$queryRaw.mock.calls[0][0] as TemplateStringsArray;
-        expect(sqlStrings.join(" ")).toContain('SELECT * FROM "EPFAccount"');
+        const sqlText = sqlStrings.join(" ");
+        expect(sqlText).toContain('SELECT * FROM "EPFAccount"');
+        expect(sqlText).toContain('FROM "Stock" WHERE "currentQuantity" > 0');
         expect(body.assets.ePFAccount).toEqual([epfRow]);
         expect(body.totals.assets).toBe(300000);
     });

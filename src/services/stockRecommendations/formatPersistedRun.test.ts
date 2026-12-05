@@ -391,4 +391,72 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     expect(hold.unrealizedPnl).toBe(39.5);
     expect(hold.unrealizedPnlPct).toBe(5.76);
   });
+
+  it("filters out SELL and HOLD items when stock is sold (not in liveStocks or status is SOLD)", () => {
+    const rawRecord = {
+      id: "run-sold-filter",
+      marketSessionDate: new Date("2026-12-05T00:00:00.000Z"),
+      marketRegime: "NEUTRAL",
+      financialPhase: "WEALTH_BUILDING",
+      capitalAllocation: "{}",
+      dataQuality: "VALID",
+      strategyVersions: "{}",
+      candidateCount: 1,
+      eligibleCount: 1,
+      rejections: "[]",
+      warnings: "[]",
+      aiExplanation: null,
+      status: "COMPLETE",
+      pipelineDurationMs: 100,
+      createdAt: new Date("2026-12-05T04:14:52.943Z"),
+      items: [
+        {
+          id: "item-sell-eternal",
+          symbol: "ETERNAL",
+          exchange: "NSE",
+          type: "SELL",
+          status: "PENDING",
+          detail: JSON.stringify({
+            type: "SELL",
+            symbol: "ETERNAL",
+            exchange: "NSE",
+            heldQuantity: 2,
+            sellQuantity: 2,
+            isFullExit: true,
+            latestPrice: 340,
+            reason: "Stop-loss breached",
+            trigger: "STOP_LOSS",
+            urgency: "IMMEDIATE",
+          }),
+        },
+        {
+          id: "item-hold-infy",
+          symbol: "INFY",
+          exchange: "NSE",
+          type: "HOLD",
+          status: "PENDING",
+          detail: JSON.stringify({
+            type: "HOLD",
+            symbol: "INFY",
+            exchange: "NSE",
+            quantity: 3,
+            averageCost: 1500,
+            latestPrice: 1550,
+          }),
+        },
+      ],
+    };
+
+    // When all holdings are sold (liveStocks is empty array), both SELL and HOLD disappear
+    const emptyPortfolioRun = formatPersistedRun(rawRecord, undefined, []);
+    expect(emptyPortfolioRun.recommendations).toHaveLength(0);
+
+    // When only INFY remains (partial qty 2), ETERNAL SELL disappears and INFY HOLD updates to 2
+    const partialPortfolioRun = formatPersistedRun(rawRecord, undefined, [
+      { symbol: "INFY", currentQuantity: 2, currentPrice: 1550, avgBuyPrice: 1500, investedAmount: 3000 },
+    ]);
+    expect(partialPortfolioRun.recommendations).toHaveLength(1);
+    expect(partialPortfolioRun.recommendations[0].symbol).toBe("INFY");
+    expect((partialPortfolioRun.recommendations[0] as any).quantity).toBe(2);
+  });
 });

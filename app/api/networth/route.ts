@@ -22,7 +22,7 @@ export async function GET() {
                 'bnpl', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "BnplLiability") t),
                 'borrowed', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "BorrowedLiability") t),
                 'mutualFund', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "schemeName", "schemeCode", "isin", "planType", "option", "currentUnits", "currentNav", "currentWorth", "minInvestment", "setupDate", "createdAt", "updatedAt" FROM "MutualFund") t),
-                'stock', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "symbol", "exchange", "currentQuantity", "currentPrice", "currentWorth", "avgBuyPrice", "investedAmount", "setupDate", "createdAt", "updatedAt" FROM "Stock") t),
+                'stock', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "symbol", "exchange", "currentQuantity", "currentPrice", "currentWorth", "avgBuyPrice", "investedAmount", "setupDate", "createdAt", "updatedAt" FROM "Stock" WHERE "currentQuantity" > 0) t),
                 'balance', (SELECT COALESCE((SELECT "balance" FROM "FinancialProfile" LIMIT 1), 0))
             ) as data;
         `;

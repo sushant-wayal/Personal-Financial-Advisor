@@ -174,18 +174,28 @@ export default function StockIntelligenceScreen() {
   const [executedQtyText, setExecutedQtyText] = useState<string>("");
   const [brokerageText, setBrokerageText] = useState<string>("20");
 
+  // Live stock sell confirmation dialog state
+  const [sellModalItem, setSellModalItem] = useState<any | null>(null);
+  const [sellPriceText, setSellPriceText] = useState<string>("");
+  const [sellQtyText, setSellQtyText] = useState<string>("");
+  const [sellBrokerageText, setSellBrokerageText] = useState<string>("");
+
   // Extract all active stock symbols for live real-time quotation
   const activeSymbols = useMemo(() => {
     const syms = new Set<string>();
     const recs = recData?.recommendations;
-    if (recs?.buy) {
-      for (const b of recs.buy) if (b?.symbol) syms.add(b.symbol.toUpperCase());
-    }
-    if (recs?.hold) {
-      for (const h of recs.hold) if (h?.symbol) syms.add(h.symbol.toUpperCase());
-    }
-    if (recs?.sell) {
-      for (const s of recs.sell) if (s?.symbol) syms.add(s.symbol.toUpperCase());
+    if (Array.isArray(recs)) {
+      for (const r of recs) if (r?.symbol) syms.add(r.symbol.toUpperCase());
+    } else {
+      if (recs?.buy) {
+        for (const b of recs.buy) if (b?.symbol) syms.add(b.symbol.toUpperCase());
+      }
+      if (recs?.hold) {
+        for (const h of recs.hold) if (h?.symbol) syms.add(h.symbol.toUpperCase());
+      }
+      if (recs?.sell) {
+        for (const s of recs.sell) if (s?.symbol) syms.add(s.symbol.toUpperCase());
+      }
     }
     if (paperData?.positions) {
       for (const p of paperData.positions) if (p?.symbol) syms.add(p.symbol.toUpperCase());
@@ -411,6 +421,53 @@ export default function StockIntelligenceScreen() {
     }
   };
 
+  const openSellModal = (sell: any) => {
+    const livePrice = getQuote(sell.symbol)?.price ?? sell.latestPrice ?? 0;
+    const qty = sell.sellQuantity || sell.heldQuantity || 1;
+    const tradeVal = livePrice * qty;
+    const autoCharges = tradeVal > 0 ? Number((calculateStockBrokerage(tradeVal) + 15.93).toFixed(2)) : 0;
+    setSellModalItem(sell);
+    setSellPriceText(livePrice ? String(livePrice) : "");
+    setSellQtyText(String(qty));
+    setSellBrokerageText(String(autoCharges));
+  };
+
+  const handleConfirmSell = async () => {
+    if (!sellModalItem) return;
+    const price = parseFloat(sellPriceText);
+    const qty = parseInt(sellQtyText, 10);
+    const tradeValue = (price || 0) * (qty || 0);
+    const autoCharges = tradeValue > 0 ? Number((calculateStockBrokerage(tradeValue) + 15.93).toFixed(2)) : 0;
+    const brokerage = sellBrokerageText !== "" ? (parseFloat(sellBrokerageText) || 0) : autoCharges;
+
+    if (!price || price <= 0 || !qty || qty <= 0) {
+      showError("Invalid Input", "Please enter a valid sold price and quantity.");
+      return;
+    }
+
+    setActionLoading(true);
+    try {
+      const res = await safeFetchJson(apiUrl("/api/stock-intelligence/recommendations/sell"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: sellModalItem.id,
+          symbol: sellModalItem.symbol,
+          executedPrice: price,
+          quantity: qty,
+          brokerage,
+        }),
+      });
+      setSellModalItem(null);
+      showSuccess("Sale Recorded", res.message || `Recorded sale of ${qty} shares of ${sellModalItem.symbol}.`);
+      loadData();
+    } catch (e: any) {
+      showError("Sale Error", e.message || String(e));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const buys = (recData?.recommendations?.filter((r: any) => r.type === "BUY") ?? []);
   const holds = (recData?.recommendations?.filter((r: any) => r.type === "HOLD") ?? []);
   const sells = (recData?.recommendations?.filter((r: any) => r.type === "SELL") ?? []);
@@ -526,7 +583,7 @@ export default function StockIntelligenceScreen() {
             style={[styles.tabButton, activeTab === "recs" && styles.tabButtonActive]}
           >
             <Text style={[styles.tabButtonText, activeTab === "recs" && styles.tabButtonTextActive]}>
-              Signals ({buys.length + holds.length})
+              Signals ({buys.length + holds.length + sells.length})
             </Text>
           </Pressable>
 
@@ -777,13 +834,35 @@ export default function StockIntelligenceScreen() {
                     <View style={styles.cardHeader}>
                       <Text style={styles.stockSymbol}>{sell.symbol}</Text>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                        <LiveStockTicker quote={getQuote(sell.symbol)} fallbackPrice={null} size="sm" />
+                        <LiveStockTicker quote={getQuote(sell.symbol)} fallbackPrice={sell.latestPrice ?? null} size="sm" />
                         <View style={[styles.holdBadge, { backgroundColor: "rgba(244,63,94,0.15)" }]}>
                           <Text style={[styles.holdBadgeText, { color: "#f43f5e" }]}>SELL ({sell.urgency})</Text>
                         </View>
                       </View>
                     </View>
                     <Text style={[styles.detailText, { color: "#fca5a5", marginTop: 4 }]}>{sell.reason}</Text>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 6 }}>
+                      <Text style={[styles.detailText, { color: "#9ca3af" }]}>
+                        Qty: {sell.sellQuantity ?? sell.heldQuantity} shares
+                      </Text>
+                      {sell.realizedPnlEstimate != null && (
+                        <Text style={[styles.detailText, { color: sell.realizedPnlEstimate >= 0 ? "#10b981" : "#f43f5e", fontWeight: "700" }]}>
+                          Est. P&amp;L: {sell.realizedPnlEstimate >= 0 ? "+" : ""}{formatCurrencyAmount(sell.realizedPnlEstimate, "INR")}
+                        </Text>
+                      )}
+                    </View>
+                    <Pressable
+                      onPress={() => openSellModal(sell)}
+                      disabled={actionLoading}
+                      style={({ pressed }) => [
+                        styles.investBtn,
+                        { backgroundColor: "rgba(244,63,94,0.15)", borderColor: "rgba(244,63,94,0.4)", marginTop: 10 },
+                        pressed ? { opacity: 0.7 } : null,
+                      ]}
+                    >
+                      <MaterialIcons name="check-circle" size={16} color="#f43f5e" />
+                      <Text style={[styles.investBtnText, { color: "#fda4af" }]}>Mark as Sold</Text>
+                    </Pressable>
                   </View>
                 ))}
               </>
@@ -1325,6 +1404,122 @@ export default function StockIntelligenceScreen() {
               >
                 <Text style={styles.modalConfirmBtnText}>
                   {actionLoading ? "Recording..." : "Confirm Investment"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Interactive Stock Sale Confirmation Modal */}
+      <Modal
+        visible={!!sellModalItem}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!actionLoading) setSellModalItem(null);
+        }}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+              <MaterialIcons name="check-circle" size={20} color="#f43f5e" />
+              <Text style={styles.modalTitle}>Record Stock Sale: {sellModalItem?.symbol}</Text>
+            </View>
+            <Text style={styles.modalSub}>
+              Confirm the sold price and quantity to update your holdings, Net Worth, and clear this sell signal.
+            </Text>
+
+            <View style={{ marginTop: 12, gap: 10 }}>
+              <View>
+                <Text style={styles.inputLabel}>Sold Price / Share (₹)</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="decimal-pad"
+                  value={sellPriceText}
+                  onChangeText={setSellPriceText}
+                  placeholder="343.00"
+                  placeholderTextColor="#666666"
+                />
+              </View>
+
+              <View>
+                <Text style={styles.inputLabel}>Sold Quantity (Shares)</Text>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="number-pad"
+                  value={sellQtyText}
+                  onChangeText={setSellQtyText}
+                  placeholder="2"
+                  placeholderTextColor="#666666"
+                />
+              </View>
+
+              <View>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <Text style={styles.inputLabel}>Brokerage, STT & DP Charges (₹)</Text>
+                  <Pressable onPress={() => {
+                    const p = parseFloat(sellPriceText) || 0;
+                    const q = parseInt(sellQtyText, 10) || 0;
+                    const tv = p * q;
+                    setSellBrokerageText(String(tv > 0 ? Number((calculateStockBrokerage(tv) + 15.93).toFixed(2)) : 0));
+                  }}>
+                    <Text style={{ fontSize: 10, color: "#22d3ee", textDecorationLine: "underline" }}>
+                      Auto-Calculate
+                    </Text>
+                  </Pressable>
+                </View>
+                <TextInput
+                  style={styles.textInput}
+                  keyboardType="decimal-pad"
+                  value={sellBrokerageText}
+                  onChangeText={setSellBrokerageText}
+                  placeholder="22.64"
+                  placeholderTextColor="#666666"
+                />
+              </View>
+
+              {(() => {
+                const p = parseFloat(sellPriceText) || 0;
+                const q = parseInt(sellQtyText, 10) || 0;
+                const trade = Math.round(p * q * 100) / 100;
+                const autoCharges = trade > 0 ? Number((calculateStockBrokerage(trade) + 15.93).toFixed(2)) : 0;
+                const b = sellBrokerageText !== "" ? (parseFloat(sellBrokerageText) || 0) : autoCharges;
+                const net = Math.max(0, Math.round((trade - b) * 100) / 100);
+                return (
+                  <View style={styles.modalBreakdown}>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 3 }}>
+                      <Text style={{ fontSize: 12, color: "#aaaaaa" }}>Sale Value ({q} × ₹{p.toFixed(2)}):</Text>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#ffffff" }}>₹{trade.toFixed(2)}</Text>
+                    </View>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 4 }}>
+                      <Text style={{ fontSize: 12, color: "#aaaaaa" }}>Estimated Charges (incl. DP):</Text>
+                      <Text style={{ fontSize: 12, fontWeight: "700", color: "#ffffff" }}>- ₹{b.toFixed(2)}</Text>
+                    </View>
+                    <View style={{ borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.1)", paddingTop: 5, flexDirection: "row", justifyContent: "space-between", marginTop: 2 }}>
+                      <Text style={{ fontSize: 13, fontWeight: "700", color: "#ffffff" }}>Net Sale Proceeds:</Text>
+                      <Text style={{ fontSize: 13, fontWeight: "800", color: "#fda4af" }}>₹{net.toFixed(2)}</Text>
+                    </View>
+                  </View>
+                );
+              })()}
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 16 }}>
+              <Pressable
+                style={[styles.modalCancelBtn, actionLoading ? { opacity: 0.5 } : null]}
+                disabled={actionLoading}
+                onPress={() => setSellModalItem(null)}
+              >
+                <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalConfirmBtn, { backgroundColor: "#e11d48" }, actionLoading ? { opacity: 0.6 } : null]}
+                disabled={actionLoading}
+                onPress={handleConfirmSell}
+              >
+                <Text style={styles.modalConfirmBtnText}>
+                  {actionLoading ? "Recording..." : "Confirm Sale"}
                 </Text>
               </Pressable>
             </View>

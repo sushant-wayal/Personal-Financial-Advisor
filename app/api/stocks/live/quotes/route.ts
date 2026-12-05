@@ -20,11 +20,17 @@ export async function GET(req: NextRequest) {
       // Auto-discover active stock symbols across portfolio, recommendations, and paper trading
       const [ownedStocks, latestRun, openPaper] = await Promise.all([
         prisma.stock.findMany({
+          where: { currentQuantity: { gt: 0 } },
           select: { symbol: true },
         }),
         prisma.stockRecommendationRun.findFirst({
           orderBy: { marketSessionDate: "desc" },
-          include: { items: { select: { symbol: true } } },
+          include: {
+            items: {
+              where: { status: { not: "SOLD" } },
+              select: { symbol: true },
+            },
+          },
         }),
         prisma.stockPaperTrade.findMany({
           where: { status: "OPEN" },

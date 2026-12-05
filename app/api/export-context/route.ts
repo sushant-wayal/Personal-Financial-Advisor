@@ -80,7 +80,7 @@ export async function GET() {
             prisma.fDAccount.findMany(),
             prisma.rDAccount.findMany(),
             prisma.mutualFund.findMany(),
-            prisma.stock.findMany(),
+            prisma.stock.findMany({ where: { currentQuantity: { gt: 0 } } }),
             prisma.vehicleAsset.findMany(),
             prisma.plotAsset.findMany(),
             prisma.independentPropertyAsset.findMany(),

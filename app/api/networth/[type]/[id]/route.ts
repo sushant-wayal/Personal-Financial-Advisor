@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
+import { markStockRecommendationsSold } from "@/src/services/stockRecommendations";
 
 const ALLOWED_TYPES = [
     "pPFAccount",
@@ -47,11 +48,26 @@ export async function PUT(
             data.currentWorth = data.currentBalance;
         }
 
+        if (type === "stock" && data.currentQuantity !== undefined && Number(data.currentQuantity) <= 0) {
+            data.currentQuantity = 0;
+            data.currentWorth = 0;
+            data.investedAmount = 0;
+        }
+
         // @ts-expect-error - dynamic model name in prisma
         const updated = await prisma[type].update({
             where: { id },
             data
         });
+
+        if (type === "stock" && Number(updated?.currentQuantity ?? 0) <= 0 && updated?.symbol) {
+            await markStockRecommendationsSold({
+                symbol: String(updated.symbol),
+                remainingQuantity: 0,
+            }).catch((err) => {
+                console.warn(`[PUT stock] Failed to reconcile SELL recommendations for ${updated.symbol}:`, err);
+            });
+        }
 
         // Trigger valuation sync if applicable
         const cronPath = typeToCronPath[type];
@@ -87,10 +103,23 @@ export async function DELETE(
             return NextResponse.json({ error: "Invalid networth type" }, { status: 400 });
         }
 
+        const existingStock = type === "stock"
+            ? await prisma.stock.findUnique({ where: { id }, select: { symbol: true } })
+            : null;
+
         // @ts-expect-error - dynamic model name in prisma
         await prisma[type].delete({
             where: { id }
         });
+
+        if (existingStock?.symbol) {
+            await markStockRecommendationsSold({
+                symbol: existingStock.symbol,
+                remainingQuantity: 0,
+            }).catch((err) => {
+                console.warn(`[DELETE stock] Failed to reconcile SELL recommendations for ${existingStock.symbol}:`, err);
+            });
+        }
 
         return NextResponse.json({ success: true });
     } catch (e: any) {

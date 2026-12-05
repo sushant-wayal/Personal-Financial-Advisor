@@ -5,6 +5,7 @@ import { ingestTransaction } from "./transactionIngestion";
 import { getStoredGmailWatch, renewGmailWatch, startGmailWatch } from "./gmail-watch.service";
 import { isDepositorySender, parseDepositoryEmail } from "./depository-parser";
 import { ingestMutualFundDepositoryAlert } from "./mutual-fund-webhook.service";
+import { ingestStockEmailAlert, isBrokerStockSender } from "./stock-webhook.service";
 
 const HISTORY_FALLBACK_DAYS = Number(process.env.GMAIL_HISTORY_FALLBACK_DAYS || 7);
 
@@ -70,15 +71,35 @@ async function processMessage(accessToken: string, messageId: string, configured
             return { messageId, skipped: true, reason: "empty-message" };
         }
 
-        // If email is a depository transaction alert (CDSL / NSDL / MF), process mutual funds
+        // If email is a depository transaction alert (CDSL / NSDL / MF / Equity), process mutual funds and stocks
         if (isDepositorySender(fromHeader) || parseDepositoryEmail(content).isDepositoryAlert) {
-            console.info("[gmail-history] detected depository transaction email, ingesting mutual fund alert", { messageId });
-            const mfRes = await ingestMutualFundDepositoryAlert({
+            console.info("[gmail-history] detected depository transaction email, ingesting mutual fund & stock alerts", { messageId });
+            const timestamp = message.internalDate ? new Date(Number(message.internalDate)) : undefined;
+            const [mfRes, stockRes] = await Promise.all([
+                ingestMutualFundDepositoryAlert({
+                    messageId,
+                    content,
+                    timestamp,
+                }),
+                ingestStockEmailAlert({
+                    messageId,
+                    content,
+                    subject,
+                    fromHeader,
+                    timestamp,
+                }),
+            ]);
+            console.info("[gmail-history] depository ingestion result", { messageId, mfRes, stockRes });
+        } else if (isBrokerStockSender(fromHeader)) {
+            console.info("[gmail-history] detected broker email, checking for stock execution alert", { messageId });
+            const stockRes = await ingestStockEmailAlert({
                 messageId,
                 content,
-                timestamp: message.internalDate ? new Date(Number(message.internalDate)) : undefined
+                subject,
+                fromHeader,
+                timestamp: message.internalDate ? new Date(Number(message.internalDate)) : undefined,
             });
-            console.info("[gmail-history] mutual fund depository ingestion result", { messageId, result: mfRes });
+            console.info("[gmail-history] broker stock ingestion result", { messageId, stockRes });
         }
 
         const result = await ingestTransaction({

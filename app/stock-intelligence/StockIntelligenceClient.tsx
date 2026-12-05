@@ -148,6 +148,10 @@ export default function StockIntelligenceClient() {
   const [executedPriceInput, setExecutedPriceInput] = useState<string>("");
   const [executedQtyInput, setExecutedQtyInput] = useState<string>("");
   const [brokerageInput, setBrokerageInput] = useState<string>("20");
+  const [sellModalItem, setSellModalItem] = useState<SellRecommendation | null>(null);
+  const [sellPriceInput, setSellPriceInput] = useState<string>("");
+  const [sellQtyInput, setSellQtyInput] = useState<string>("");
+  const [sellBrokerageInput, setSellBrokerageInput] = useState<string>("");
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState<boolean>(false);
 
   // 1. Fetch Recommendations Run
@@ -361,6 +365,70 @@ export default function StockIntelligenceClient() {
       executedPrice: parsedPrice,
       quantity: parsedQty,
       brokerage: parsedBrokerage,
+    });
+  };
+
+  // 7b. Live Stock Sale Mutation
+  const sellStockMutation = useMutation({
+    mutationFn: async (payload: {
+      itemId?: string;
+      symbol: string;
+      quantity?: number;
+      executedPrice?: number;
+      brokerage?: number;
+    }) => {
+      const res = await fetch("/api/stock-intelligence/recommendations/sell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson.error || "Failed to record sale");
+      }
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setStatusMessage({ type: "success", text: data.message || "Stock sale recorded successfully!" });
+      setSellModalItem(null);
+      void queryClient.invalidateQueries({ queryKey: ["stockRecommendations"] });
+      void queryClient.invalidateQueries({ queryKey: ["stockCapital"] });
+      void queryClient.invalidateQueries({ queryKey: ["stockCapitalAllocation"] });
+      setTimeout(() => setStatusMessage(null), 5000);
+    },
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : "Stock sale error";
+      setStatusMessage({ type: "error", text: msg });
+      setTimeout(() => setStatusMessage(null), 6000);
+    },
+  });
+
+  const handleOpenSellModal = (sell: SellRecommendation) => {
+    const livePrice = getQuote(sell.symbol)?.price ?? sell.latestPrice ?? 0;
+    const qty = sell.sellQuantity || sell.heldQuantity || 1;
+    const tradeVal = livePrice * qty;
+    const autoCharges = Number((calculateStockBrokerage(tradeVal) + 15.93).toFixed(2));
+    setSellModalItem(sell);
+    setSellPriceInput(String(livePrice || ""));
+    setSellQtyInput(String(qty));
+    setSellBrokerageInput(String(tradeVal > 0 ? autoCharges : 0));
+  };
+
+  const parsedSellPrice = parseFloat(sellPriceInput) || 0;
+  const parsedSellQty = parseInt(sellQtyInput, 10) || 0;
+  const sellTradeValue = Math.round(parsedSellPrice * parsedSellQty * 100) / 100;
+  const autoSellBrokerage = sellTradeValue > 0 ? Number((calculateStockBrokerage(sellTradeValue) + 15.93).toFixed(2)) : 0;
+  const parsedSellBrokerage = sellBrokerageInput !== "" ? (parseFloat(sellBrokerageInput) || 0) : autoSellBrokerage;
+  const sellNetProceeds = Math.max(0, Math.round((sellTradeValue - parsedSellBrokerage) * 100) / 100);
+
+  const handleConfirmSell = () => {
+    if (!sellModalItem || parsedSellPrice <= 0 || parsedSellQty <= 0) return;
+    sellStockMutation.mutate({
+      itemId: sellModalItem.id,
+      symbol: sellModalItem.symbol,
+      executedPrice: parsedSellPrice,
+      quantity: parsedSellQty,
+      brokerage: parsedSellBrokerage,
     });
   };
 
@@ -958,8 +1026,23 @@ export default function StockIntelligenceClient() {
                         <span className="font-medium text-foreground">{sell.trigger}</span>
                       </div>
                       <div className="flex justify-between text-muted-foreground">
+                        <span>Quantity to Exit:</span>
+                        <span className="font-medium text-foreground">{sell.sellQuantity} / {sell.heldQuantity} shares</span>
+                      </div>
+                      <div className="flex justify-between text-muted-foreground">
                         <span>Estimated Realized P&L:</span>
                         <span className="font-medium text-foreground">{formatInr(sell.realizedPnlEstimate)}</span>
+                      </div>
+                      <div className="pt-2 border-t border-border flex items-center justify-end">
+                        <Button
+                          size="sm"
+                          className="bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold"
+                          onClick={() => handleOpenSellModal(sell)}
+                          disabled={sellStockMutation.isPending}
+                        >
+                          <CheckCircle2 className="mr-1.5 h-3 w-3 text-white" />
+                          Mark as Sold
+                        </Button>
                       </div>
                     </CardContent>
                   </Card>
@@ -1653,6 +1736,122 @@ export default function StockIntelligenceClient() {
               disabled={investStockMutation.isPending || parsedPrice <= 0 || parsedQty <= 0}
             >
               {investStockMutation.isPending ? "Recording..." : `Confirm Investment (₹${formatDecimal(modalTradeValue)} in shares)`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Live Sell Execution Confirmation Modal */}
+      <Dialog
+        open={!!sellModalItem}
+        onOpenChange={(open) => {
+          if (!open && !sellStockMutation.isPending) {
+            setSellModalItem(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md bg-card border-border">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-foreground">
+              <CheckCircle2 className="h-5 w-5 text-rose-400" />
+              Record Stock Sale: {sellModalItem?.symbol}
+            </DialogTitle>
+            <DialogDescription className="text-muted-foreground text-xs">
+              Confirm the sold price and quantity to update your holdings, Net Worth, and clear this sell signal.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="sell-price" className="text-xs text-muted-foreground">
+                  Sold Price / Share (₹)
+                </Label>
+                <Input
+                  id="sell-price"
+                  type="number"
+                  step="0.05"
+                  min="0.01"
+                  value={sellPriceInput}
+                  onChange={(e) => setSellPriceInput(e.target.value)}
+                  className="font-mono text-sm border-border bg-background px-3 py-2 rounded-md"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="sell-qty" className="text-xs text-muted-foreground">
+                  Sold Quantity (Shares)
+                </Label>
+                <Input
+                  id="sell-qty"
+                  type="number"
+                  step="1"
+                  min="1"
+                  max={sellModalItem?.heldQuantity}
+                  value={sellQtyInput}
+                  onChange={(e) => setSellQtyInput(e.target.value)}
+                  className="font-mono text-sm border-border bg-background px-3 py-2 rounded-md"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="sell-brokerage" className="text-xs text-muted-foreground">
+                  Brokerage, STT & DP Charges (₹)
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => setSellBrokerageInput(String(autoSellBrokerage))}
+                  className="text-[11px] text-cyan-400 hover:text-cyan-300 underline font-mono"
+                >
+                  Auto: ₹{formatDecimal(autoSellBrokerage)}
+                </button>
+              </div>
+              <Input
+                id="sell-brokerage"
+                type="number"
+                step="0.01"
+                min="0"
+                value={sellBrokerageInput}
+                onChange={(e) => setSellBrokerageInput(e.target.value)}
+                className="font-mono text-sm border-border bg-background px-3 py-2 rounded-md"
+              />
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs space-y-1.5">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Sale Value ({parsedSellQty} × ₹{formatDecimal(parsedSellPrice)}):</span>
+                <span className="font-mono text-foreground font-semibold">₹{formatDecimal(sellTradeValue)}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>Estimated Charges (incl. DP):</span>
+                <span className="font-mono text-foreground font-semibold">- ₹{formatDecimal(parsedSellBrokerage)}</span>
+              </div>
+              <div className="border-t border-border pt-1.5 flex justify-between font-bold text-sm">
+                <span className="text-foreground">Net Sale Proceeds:</span>
+                <span className="font-mono text-rose-400">₹{formatDecimal(sellNetProceeds)}</span>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSellModalItem(null)}
+              disabled={sellStockMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+              onClick={handleConfirmSell}
+              disabled={sellStockMutation.isPending || parsedSellPrice <= 0 || parsedSellQty <= 0}
+            >
+              {sellStockMutation.isPending ? "Recording..." : "Confirm Sale"}
             </Button>
           </DialogFooter>
         </DialogContent>

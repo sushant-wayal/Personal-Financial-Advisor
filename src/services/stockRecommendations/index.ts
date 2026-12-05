@@ -23,6 +23,7 @@ import {
 import type {
   RecommendationRun,
   Recommendation,
+  RecommendationStatus,
   BuyRecommendation,
   HoldRecommendation,
   SellRecommendation,
@@ -777,57 +778,77 @@ export function formatPersistedRun(
     investedAmount?: number | null;
   }>,
 ): RecommendationRun {
-  const recommendations: Recommendation[] = (record.items || []).map((item) => {
-    try {
-      const parsed = JSON.parse(item.detail) as Recommendation;
-      let holdUpdates = {};
-      if (parsed.type === "HOLD" && liveStocks && liveStocks.length > 0) {
-        const st = liveStocks.find((s) => s.symbol.toUpperCase() === item.symbol.toUpperCase());
-        if (st) {
-          const avgCost = (st.avgBuyPrice != null && st.avgBuyPrice > 0)
-            ? st.avgBuyPrice
-            : (parsed.averageCost ?? (st.currentPrice ?? 100));
-          const totalInvested = (st.investedAmount != null && st.investedAmount > 0)
-            ? st.investedAmount
-            : (avgCost * st.currentQuantity);
-          const currentPrice = parsed.latestPrice || (st.currentPrice ?? avgCost);
-          const marketVal = currentPrice * st.currentQuantity;
+  const recommendations: Recommendation[] = (record.items || [])
+    .map((item): Recommendation | null => {
+      const liveStock = liveStocks !== undefined
+        ? liveStocks.find((s) => s.symbol.toUpperCase() === item.symbol.toUpperCase() && s.currentQuantity > 0)
+        : undefined;
+
+      // Filter out SELL recommendations already marked SOLD, or HOLD/SELL items whose live holding is now 0
+      if (item.type === "SELL" && item.status === "SOLD") {
+        return null;
+      }
+      if (liveStocks !== undefined && (item.type === "HOLD" || item.type === "SELL") && !liveStock) {
+        return null;
+      }
+
+      try {
+        const parsed = JSON.parse(item.detail) as Recommendation;
+        let positionUpdates: Partial<HoldRecommendation> | Partial<SellRecommendation> = {};
+
+        if (parsed.type === "HOLD" && liveStock) {
+          const avgCost = (liveStock.avgBuyPrice != null && liveStock.avgBuyPrice > 0)
+            ? liveStock.avgBuyPrice
+            : (parsed.averageCost ?? (liveStock.currentPrice ?? 100));
+          const totalInvested = (liveStock.investedAmount != null && liveStock.investedAmount > 0)
+            ? liveStock.investedAmount
+            : (avgCost * liveStock.currentQuantity);
+          const currentPrice = parsed.latestPrice || (liveStock.currentPrice ?? avgCost);
+          const marketVal = currentPrice * liveStock.currentQuantity;
           const unrealizedPnl = Number((marketVal - totalInvested).toFixed(2));
           const unrealizedPnlPct = totalInvested > 0 ? Number(((unrealizedPnl / totalInvested) * 100).toFixed(2)) : 0;
 
-          holdUpdates = {
-            quantity: Math.floor(st.currentQuantity),
+          positionUpdates = {
+            quantity: Math.floor(liveStock.currentQuantity),
             averageCost: Number(avgCost.toFixed(2)),
             investedAmount: Number(totalInvested.toFixed(2)),
             marketValue: Number(marketVal.toFixed(2)),
             unrealizedPnl,
             unrealizedPnlPct,
           };
+        } else if (parsed.type === "SELL" && liveStock) {
+          const heldQty = Math.floor(liveStock.currentQuantity);
+          const sellQty = Math.min(parsed.sellQuantity || heldQty, heldQty);
+          positionUpdates = {
+            heldQuantity: heldQty,
+            sellQuantity: sellQty,
+            isFullExit: sellQty >= heldQty,
+          };
         }
-      }
 
-      return {
-        ...parsed,
-        ...holdUpdates,
-        id: item.id,
-        status: (item.status as "PENDING" | "INVESTED" | "SKIPPED") || parsed.status || "PENDING",
-        investedAt: item.investedAt != null ? item.investedAt : parsed.investedAt,
-        investedAmount: (holdUpdates as { investedAmount?: number }).investedAmount
-          ?? (item.investedAmount != null ? item.investedAmount : parsed.investedAmount),
-      };
-    } catch {
-      return {
-        id: item.id,
-        status: (item.status as "PENDING" | "INVESTED" | "SKIPPED") || "PENDING",
-        investedAt: item.investedAt,
-        investedAmount: item.investedAmount,
-        type: item.type as "BUY" | "HOLD" | "SELL",
-        symbol: item.symbol,
-        exchange: item.exchange,
-        timestamp: record.createdAt,
-      } as unknown as Recommendation;
-    }
-  });
+        return {
+          ...parsed,
+          ...positionUpdates,
+          id: item.id,
+          status: (item.status as RecommendationStatus) || parsed.status || "PENDING",
+          investedAt: item.investedAt != null ? item.investedAt : parsed.investedAt,
+          investedAmount: (positionUpdates as { investedAmount?: number }).investedAmount
+            ?? (item.investedAmount != null ? item.investedAmount : parsed.investedAmount),
+        } as Recommendation;
+      } catch {
+        return {
+          id: item.id,
+          status: (item.status as RecommendationStatus) || "PENDING",
+          investedAt: item.investedAt,
+          investedAmount: item.investedAmount,
+          type: item.type as "BUY" | "HOLD" | "SELL",
+          symbol: item.symbol,
+          exchange: item.exchange,
+          timestamp: record.createdAt,
+        } as unknown as Recommendation;
+      }
+    })
+    .filter((rec): rec is Recommendation => rec !== null);
 
   let capitalAllocation: CapitalAllocation;
   if (liveCapitalAllocation) {
@@ -910,4 +931,171 @@ function generateFallbackAiExplanation(params: {
       ? `*Note: Capital preservation active — zero purchases forced when setups do not meet conservative criteria.*`
       : `*All recommendations include whole-share sizing, ATR stop-loss limits, and strict profit targets.*`,
   ].join("\n\n");
+}
+
+/**
+ * Mark active SELL recommendation items for a symbol as SOLD once the position is exited.
+ */
+export async function markStockRecommendationsSold(params: {
+  symbol: string;
+  itemId?: string;
+  remainingQuantity: number;
+  soldQuantity?: number;
+  executedPrice?: number;
+  brokerage?: number;
+}): Promise<number> {
+  const recItemModel = (prisma as unknown as { stockRecommendationItem?: typeof prisma.stockRecommendationItem }).stockRecommendationItem;
+  if (!recItemModel || params.remainingQuantity > 0) {
+    return 0;
+  }
+
+  const nowIso = new Date().toISOString();
+  const pendingSellItems = await recItemModel.findMany({
+    where: {
+      ...(params.itemId
+        ? { OR: [{ id: params.itemId }, { symbol: { equals: params.symbol, mode: "insensitive" }, type: "SELL" }] }
+        : { symbol: { equals: params.symbol, mode: "insensitive" }, type: "SELL" }),
+      status: { not: "SOLD" },
+    },
+  });
+
+  let updatedCount = 0;
+  for (const item of pendingSellItems) {
+    let detail: Record<string, unknown> = {};
+    try {
+      detail = JSON.parse(item.detail || "{}");
+    } catch {
+      detail = {};
+    }
+
+    await recItemModel.update({
+      where: { id: item.id },
+      data: {
+        status: "SOLD",
+        detail: JSON.stringify({
+          ...detail,
+          status: "SOLD",
+          soldAt: nowIso,
+          ...(params.executedPrice != null ? { executedPrice: params.executedPrice } : {}),
+          ...(params.soldQuantity != null ? { soldQuantity: params.soldQuantity } : {}),
+          ...(params.brokerage != null ? { brokerage: params.brokerage } : {}),
+        }),
+      },
+    });
+    updatedCount++;
+  }
+
+  return updatedCount;
+}
+
+/**
+ * Execute a stock sale against the persisted Stock holding and reconcile SELL recommendation items.
+ */
+export async function executeStockSell(params: {
+  itemId?: string;
+  symbol?: string;
+  quantity?: number;
+  executedPrice?: number;
+  brokerage?: number;
+}) {
+  let item = params.itemId
+    ? await prisma.stockRecommendationItem.findUnique({ where: { id: params.itemId } })
+    : null;
+
+  if (!item && params.symbol) {
+    item = await prisma.stockRecommendationItem.findFirst({
+      where: { symbol: { equals: params.symbol, mode: "insensitive" }, type: "SELL" },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  let detail: Record<string, unknown> = {};
+  if (item?.detail) {
+    try {
+      detail = JSON.parse(item.detail);
+    } catch {
+      detail = {};
+    }
+  }
+
+  const symbol = item?.symbol || params.symbol || (detail.symbol as string);
+  if (!symbol) {
+    throw new Error("Symbol or recommendation item ID is required");
+  }
+
+  if (item && item.status === "SOLD") {
+    return {
+      ok: true,
+      symbol,
+      alreadySold: true,
+      message: `Sell recommendation for ${symbol} has already been recorded as sold.`,
+    };
+  }
+
+  const existingStock = await prisma.stock.findFirst({
+    where: { symbol: { equals: symbol, mode: "insensitive" } },
+  });
+
+  const heldQty = existingStock?.currentQuantity ?? Number(detail.heldQuantity || detail.sellQuantity || 0);
+  const requestedQty = Number(params.quantity || detail.sellQuantity || heldQty || 1);
+  const sellQty = heldQty > 0 ? Math.min(requestedQty, heldQty) : requestedQty;
+
+  if (!Number.isFinite(sellQty) || sellQty <= 0) {
+    throw new Error(`Invalid sell quantity for ${symbol}`);
+  }
+
+  const fallbackPrice = Number(detail.latestPrice || existingStock?.currentPrice || existingStock?.avgBuyPrice || 0);
+  const executedPrice = params.executedPrice != null && params.executedPrice > 0
+    ? Number(params.executedPrice)
+    : fallbackPrice;
+  const tradeValue = Number((executedPrice * sellQty).toFixed(2));
+  const brokerage = params.brokerage != null
+    ? Number(params.brokerage)
+    : TRADING_COSTS.estimateSellCost(tradeValue);
+  const netProceeds = Math.max(0, Number((tradeValue - brokerage).toFixed(2)));
+
+  let remainingQuantity = 0;
+  if (existingStock) {
+    remainingQuantity = Math.max(0, existingStock.currentQuantity - sellQty);
+    const effectivePrice = executedPrice > 0 ? executedPrice : (existingStock.currentPrice ?? 0);
+    const updatedWorth = remainingQuantity === 0
+      ? 0
+      : Number((remainingQuantity * effectivePrice).toFixed(2));
+    const updatedInvested = remainingQuantity === 0
+      ? 0
+      : (existingStock.avgBuyPrice != null && existingStock.avgBuyPrice > 0
+        ? Number((remainingQuantity * existingStock.avgBuyPrice).toFixed(2))
+        : existingStock.investedAmount);
+
+    await prisma.stock.update({
+      where: { id: existingStock.id },
+      data: {
+        currentQuantity: remainingQuantity,
+        ...(executedPrice > 0 ? { currentPrice: executedPrice } : {}),
+        currentWorth: updatedWorth,
+        investedAmount: updatedInvested,
+      },
+    });
+  }
+
+  await markStockRecommendationsSold({
+    symbol,
+    itemId: item?.id,
+    remainingQuantity,
+    soldQuantity: sellQty,
+    executedPrice,
+    brokerage,
+  });
+
+  return {
+    ok: true,
+    symbol,
+    executedPrice,
+    quantity: sellQty,
+    remainingQuantity,
+    tradeValue,
+    brokerage,
+    netProceeds,
+    message: `Recorded sale of ${sellQty} share${sellQty === 1 ? "" : "s"} of ${symbol} @ ₹${executedPrice.toFixed(2)} (Net: ₹${netProceeds.toFixed(2)}, Remaining: ${remainingQuantity}).`,
+  };
 }
