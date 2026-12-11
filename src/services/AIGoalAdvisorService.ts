@@ -60,9 +60,13 @@ SPENDING RISK PROFILE:
     const goalsContext = overview.goals
         .map((g) => {
             const daysLeft = g.eta?.months ? Math.round(g.eta.months * 30) : null;
+            const spent = Math.max(0, g.spentAmount || 0);
+            const remainingTarget = g.resultantTargetAmount ?? Math.max(0, g.targetAmount - spent);
+            const remainingShortfall = Math.max(0, remainingTarget - (g.currentAmount || 0));
             return `
 - **${g.title}** (Priority: ${g.priority})
-  - Target: ${formatCurrency(g.targetAmount)} | Current: ${formatCurrency(g.currentAmount)} | Progress: ${g.progressPct}%
+  - Original Target: ${formatCurrency(g.targetAmount)} | Already Spent: ${formatCurrency(spent)} | Remaining Target: ${formatCurrency(remainingTarget)}
+  - Current Allocated Savings: ${formatCurrency(g.currentAmount)} | Remaining Shortfall to Save: ${formatCurrency(remainingShortfall)} | Progress: ${g.progressPct}%
   - Required Monthly: ${g.requiredMonthlyLabel}
   - Health: ${g.health} | Confidence: ${g.confidenceScore}%
   - ETA: ${g.eta?.eta ? new Date(g.eta.eta).toLocaleDateString() : "Unknown"}
@@ -106,7 +110,8 @@ INSTRUCTIONS:
 1. Prioritize by impact and feasibility
 2. Address conflicts and volatility risks
 3. Consider both goal acceleration AND spending stability
-4. Each recommendation should have:
+4. Note: "Already Spent" is money already paid toward the goal (reducing the remaining target), NOT a remaining gap; "Remaining Shortfall to Save" is the actual amount still needed.
+5. Each recommendation should have:
    - A specific action (e.g., "reduce spending in [category] by ₹X" or "budget for volatility in [category]")
    - Expected impact (e.g., "accelerates goal by Y days" or "reduces financial risk by X%")
    - Reasoning based on allocation, goals, and risk data

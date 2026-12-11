@@ -63,7 +63,7 @@ export async function evaluateAffordability(price: number) {
     }> = [];
 
     for (const g of goals) {
-        const targetAmount = g.targetAmount || 0;
+        const targetAmount = g.resultantTargetAmount ?? Math.max(0, (g.targetAmount || 0) - (g.spentAmount || 0));
         const currentAmount = g.currentAmount || 0;
         let monthsRemaining = 12;
         if (g.targetDate) {
@@ -75,9 +75,11 @@ export async function evaluateAffordability(price: number) {
         }
 
         const monthlyContribution =
-            g.monthlyTarget && g.monthlyTarget > 0
-                ? g.monthlyTarget
-                : recommendMonthlyContribution(currentAmount, targetAmount, monthsRemaining);
+            targetAmount <= currentAmount
+                ? 0
+                : g.monthlyTarget && g.monthlyTarget > 0
+                    ? g.monthlyTarget
+                    : recommendMonthlyContribution(currentAmount, targetAmount, monthsRemaining);
 
         if (!monthlyContribution || monthlyContribution <= 0) {
             goalImpacts.push({ id: g.id, title: g.title, delayMonths: null, monthlyContribution: monthlyContribution || 0, newEta: null });

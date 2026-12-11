@@ -44,7 +44,7 @@ export const ADVISOR_TOOL_DECLARATIONS = [
     },
     {
         name: "queryGoals",
-        description: "Fetch all financial goals with targets, status, and progress.",
+        description: "Fetch all financial goals with original targetAmount, spentAmount (money already spent toward the goal), resultantTargetAmount (remaining target after spending), currentAmount (savings allocated toward resultantTargetAmount), remainingShortfall (funding gap left to save), status, and progress.",
         parameters: {
             type: "object",
             properties: {

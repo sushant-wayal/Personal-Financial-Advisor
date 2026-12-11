@@ -89,7 +89,7 @@ export function getEfStrategyRatios(
 export async function getEmergencyFundStatus(options?: {
     burnData?: Awaited<ReturnType<typeof calculateBurnRate>>;
     efBurnData?: EfBurnBreakdown;
-    goals?: Array<{ targetAmount: number; currentAmount: number }>;
+    goals?: Array<{ targetAmount: number; currentAmount: number; spentAmount?: number }>;
     profile?: any;
 }): Promise<EmergencyFundStatus> {
     const [profile, efBurnData, goals, activeSuggestion] = await Promise.all([
@@ -108,7 +108,7 @@ export async function getEmergencyFundStatus(options?: {
             : options?.burnData
                 ? Promise.resolve(null)
                 : calculateEmergencyFundBurnRate(),
-        options?.goals ?? prisma.goal.findMany({ select: { targetAmount: true, currentAmount: true } }),
+        options?.goals ?? prisma.goal.findMany({ select: { targetAmount: true, currentAmount: true, spentAmount: true } }),
         prisma.investmentSuggestion.findFirst({
             where: { status: "ACTIVE" },
             select: {
@@ -177,9 +177,12 @@ export async function getEmergencyFundStatus(options?: {
     const initialGoalBalance = Math.max(0, currentBalance - initialEfSaved);
 
     // Step 2: Surplus Spillover from Goals to EF
-    // Calculate total capital still needed across all active goals (unfunded portion only).
-    // Goals where currentAmount >= targetAmount are fully funded and contribute 0.
-    const totalGoalsNeeded = goals.reduce((sum, g) => sum + Math.max(0, g.targetAmount - Math.max(0, g.currentAmount)), 0);
+    // Calculate total capital still needed across all active goals (unfunded portion of resultantTarget only).
+    // Goals where currentAmount >= resultantTarget (targetAmount - spentAmount) are fully funded and contribute 0.
+    const totalGoalsNeeded = goals.reduce((sum, g) => {
+        const resultantTarget = Math.max(0, g.targetAmount - Math.max(0, g.spentAmount ?? 0));
+        return sum + Math.max(0, resultantTarget - Math.max(0, g.currentAmount));
+    }, 0);
 
     // If the goal pool has more money than all goals need, spill the entire surplus back into EF.
     // This covers three cases correctly:

@@ -314,13 +314,21 @@ export default function GoalsScreen() {
 
   const totals = useMemo(() => {
     let currentSaved = goals.reduce((sum, goal) => sum + Number(goal.currentAmount ?? 0), 0);
-    let targetTotal = goals.reduce((sum, goal) => sum + Number(goal.targetAmount ?? 0), 0);
+    let targetTotal = goals.reduce((sum, goal) => {
+      const resultant = goal.resultantTargetAmount ?? Math.max(0, Number(goal.targetAmount ?? 0) - Math.max(0, Number(goal.spentAmount ?? 0)));
+      return sum + Math.max(0, resultant);
+    }, 0);
+    let gap = goals.reduce((sum, goal) => {
+      const resultant = goal.resultantTargetAmount ?? Math.max(0, Number(goal.targetAmount ?? 0) - Math.max(0, Number(goal.spentAmount ?? 0)));
+      return sum + Math.max(0, resultant - Number(goal.currentAmount ?? 0));
+    }, 0);
     let fullyFunded = goals.filter((goal) => progressOf(goal) >= 100).length;
     const required = overview?.totalRecommendedMonthlyContribution ?? goals.reduce((sum, goal) => sum + Number(goal.requiredMonthly ?? 0), 0);
 
     if (overview?.emergencyFund) {
       currentSaved += overview.emergencyFund.savedAmount;
       targetTotal += overview.emergencyFund.targetAmount;
+      gap += Math.max(0, overview.emergencyFund.targetAmount - overview.emergencyFund.savedAmount);
       if (overview.emergencyFund.isComplete) {
         fullyFunded += 1;
       }
@@ -329,7 +337,7 @@ export default function GoalsScreen() {
     return {
       currentSaved,
       targetTotal,
-      gap: Math.max(0, targetTotal - currentSaved),
+      gap,
       required,
       fullyFunded,
     };

@@ -99,8 +99,18 @@ export default function GoalsManager() {
     });
 
     const totalCurrentAmount = useMemo(() => goals.reduce((sum, g) => sum + (g.currentAmount || 0), 0), [goals]);
-    const totalTargetAmount = useMemo(() => goals.reduce((sum, g) => sum + (g.targetAmount || 0), 0), [goals]);
-    const fundingGap = Math.max(0, totalTargetAmount - totalCurrentAmount);
+    const totalTargetAmount = useMemo(() => goals.reduce((sum, g) => {
+        const resultant = g.resultantTargetAmount ?? Math.max(0, (g.targetAmount || 0) - Math.max(0, g.spentAmount || 0));
+        return sum + Math.max(0, resultant);
+    }, 0), [goals]);
+    const fundingGap = useMemo(() => goals.reduce((sum, g) => {
+        const resultant = g.resultantTargetAmount ?? Math.max(0, (g.targetAmount || 0) - Math.max(0, g.spentAmount || 0));
+        return sum + Math.max(0, resultant - (g.currentAmount || 0));
+    }, 0), [goals]);
+    const fullyFundedCount = useMemo(() => goals.filter((g) => {
+        const resultant = g.resultantTargetAmount ?? Math.max(0, (g.targetAmount || 0) - Math.max(0, g.spentAmount || 0));
+        return resultant <= 0 || (g.currentAmount || 0) >= resultant;
+    }).length, [goals]);
 
     if (isPageLoading) {
         return (
@@ -130,7 +140,7 @@ export default function GoalsManager() {
                 </div>
                 <GoalsMetricsRow
                     totalGoals={goals.length}
-                    fullyFundedCount={goals.filter((g) => g.currentAmount >= g.targetAmount).length}
+                    fullyFundedCount={fullyFundedCount}
                     totalCurrentAmount={totalCurrentAmount}
                     totalTargetAmount={totalTargetAmount}
                     fundingGap={fundingGap}

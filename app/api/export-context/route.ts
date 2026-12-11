@@ -377,18 +377,34 @@ export async function GET() {
         } else {
             for (const goal of goals as any[]) {
                 const targetAmt = Number(goal.targetAmount || 0);
+                const spentAmt = Math.max(0, Number(goal.spentAmount || 0));
+                const resultantTarget = Number(goal.resultantTargetAmount ?? Math.max(0, targetAmt - spentAmt));
                 const currentAmt = Number(goal.currentAmount || 0);
-                const progress = targetAmt > 0 ? Math.min(100, (currentAmt / targetAmt) * 100) : 0;
+                const remainingShortfall = Math.max(0, resultantTarget - currentAmt);
+                const isFunded = resultantTarget <= 0 || currentAmt >= resultantTarget;
+                const progress = typeof goal.progressPct === "number"
+                    ? goal.progressPct
+                    : isFunded
+                        ? 100
+                        : Math.max(0, Math.min(99.9, (currentAmt / resultantTarget) * 100));
                 const monthsLeft = monthsUntil(goal.targetDate ? new Date(goal.targetDate) : null) ?? 12;
-                const monthlyContrib = goal.monthlyTarget && goal.monthlyTarget > 0
-                    ? Number(goal.monthlyTarget)
-                    : recommendMonthlyContribution(currentAmt, targetAmt, Math.max(1, monthsLeft));
-                const eta = monthlyContrib > 0 ? predictETA(currentAmt, monthlyContrib, targetAmt) : null;
+                const monthlyContrib = isFunded
+                    ? 0
+                    : goal.monthlyTarget && goal.monthlyTarget > 0
+                        ? Number(goal.monthlyTarget)
+                        : typeof goal.recommendedMonthlyContribution === "number"
+                            ? Number(goal.recommendedMonthlyContribution)
+                            : recommendMonthlyContribution(currentAmt, resultantTarget, Math.max(1, monthsLeft));
+                const eta = goal.eta ?? (monthlyContrib > 0 ? predictETA(currentAmt, monthlyContrib, resultantTarget) : null);
 
                 sections.push(`### ${goal.title} (Priority: ${goal.priority ?? "—"})`);
-                sections.push(`- **Target Amount:** ${fmt(targetAmt, goal.currency || currency)}`);
-                sections.push(`- **Current Saved:** ${fmt(currentAmt, goal.currency || currency)} (${progress.toFixed(1)}%)`);
-                sections.push(`- **Remaining Shortfall:** ${fmt(Math.max(0, targetAmt - currentAmt), goal.currency || currency)}`);
+                sections.push(`- **Original Target Amount:** ${fmt(targetAmt, goal.currency || currency)}`);
+                if (spentAmt > 0) {
+                    sections.push(`- **Already Spent (from tagged transactions):** ${fmt(spentAmt, goal.currency || currency)}`);
+                    sections.push(`- **Remaining Target (Target minus Spent):** ${fmt(resultantTarget, goal.currency || currency)}`);
+                }
+                sections.push(`- **Current Saved (toward remaining target):** ${fmt(currentAmt, goal.currency || currency)} (${progress.toFixed(1)}%)`);
+                sections.push(`- **Remaining Shortfall to Save:** ${fmt(remainingShortfall, goal.currency || currency)}`);
                 sections.push(`- **Recommended Monthly Contribution:** ${fmt(monthlyContrib, goal.currency || currency)}`);
                 if (goal.targetDate) sections.push(`- **Target Date:** ${fmtDate(goal.targetDate)}`);
                 if (eta) {

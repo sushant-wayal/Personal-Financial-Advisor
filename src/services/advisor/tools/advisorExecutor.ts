@@ -6,7 +6,7 @@
 
 import { prisma } from "../../../lib/prisma";
 import { getEnrichedBudgets } from "../../budgets";
-import { reconcileGoalSpending } from "../../goalSpending";
+import { listGoals } from "../../goals";
 import { getOrGenerateInvestmentSuggestion } from "../../investmentEngine";
 import { clamp, resolveDateBounds, resolveTypeFilter } from "./advisorToolHelpers";
 import type { ToolCallRequest, ToolCallResult, ToolName } from "./advisorToolTypes";
@@ -103,12 +103,33 @@ export async function executeAdvisorTool(
                 break;
             }
             case "queryGoals": {
-                const rawGoals = await prisma.goal.findMany({ orderBy: [{ priority: "asc" }, { createdAt: "desc" }] });
-                const reconciledSpent = await reconcileGoalSpending(rawGoals.map((g) => g.id));
-                const goals = rawGoals.map((g) => ({
-                    ...g,
-                    spentAmount: reconciledSpent.get(g.id) ?? g.spentAmount ?? 0,
-                }));
+                const derivedGoals = await listGoals();
+                const statusFilter = typeof args.status === "string" ? args.status.trim().toUpperCase() : "";
+                const priorityFilter = typeof args.priority === "number" && Number.isFinite(args.priority) ? args.priority : null;
+                const limit = args.limit !== undefined ? clamp(args.limit, 1, 100, 50) : undefined;
+
+                let goals = derivedGoals.map((g) => {
+                    const spentAmount = Math.max(0, Number(g.spentAmount || 0));
+                    const resultantTargetAmount = Math.max(0, Number(g.resultantTargetAmount ?? (g.targetAmount - spentAmount)));
+                    const remainingShortfall = Math.max(0, Number((resultantTargetAmount - (g.currentAmount || 0)).toFixed(2)));
+                    return {
+                        ...g,
+                        spentAmount,
+                        resultantTargetAmount,
+                        remainingShortfall,
+                        isFunded: resultantTargetAmount <= 0 || (g.currentAmount || 0) >= resultantTargetAmount,
+                    };
+                });
+
+                if (statusFilter) {
+                    goals = goals.filter((g) => String(g.status || "ACTIVE").toUpperCase() === statusFilter);
+                }
+                if (priorityFilter !== null) {
+                    goals = goals.filter((g) => g.priority === priorityFilter);
+                }
+                if (limit !== undefined) {
+                    goals = goals.slice(0, limit);
+                }
                 data = { goals, total: goals.length };
                 break;
             }

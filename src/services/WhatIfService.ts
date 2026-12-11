@@ -29,15 +29,16 @@ export async function simulateWhatIf(capacityDelta: number): Promise<WhatIfScena
     const comparison = simulateCapacityShift(overview.goals, currentCapacity, capacityDelta, "utility");
 
     const impacts = overview.goals.map((goal) => {
+        const effectiveTarget = goal.resultantTargetAmount ?? Math.max(0, goal.targetAmount - (goal.spentAmount || 0));
         const oldForecast = estimateForecast({
             currentAmount: goal.currentAmount,
-            targetAmount: goal.targetAmount,
+            targetAmount: effectiveTarget,
             monthsLeft: goal.monthsLeft ?? null,
             currentSavingsVelocity: currentCapacity,
         });
         const newForecast = estimateForecast({
             currentAmount: goal.currentAmount,
-            targetAmount: goal.targetAmount,
+            targetAmount: effectiveTarget,
             monthsLeft: goal.monthsLeft ?? null,
             currentSavingsVelocity: newCapacity,
         });

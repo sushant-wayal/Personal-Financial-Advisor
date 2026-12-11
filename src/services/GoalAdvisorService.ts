@@ -59,7 +59,8 @@ export async function adviseGoals({ persist = true } = {}) {
             const newMonthly = monthlyCapacity + deficit;
             let newEtaMonths: number | null = null;
             if (newMonthly > 0) {
-                const remaining = Math.max(0, g.targetAmount - g.currentAmount);
+                const effectiveTarget = g.resultantTargetAmount ?? Math.max(0, g.targetAmount - (g.spentAmount || 0));
+                const remaining = Math.max(0, effectiveTarget - g.currentAmount);
                 newEtaMonths = Math.ceil(remaining / newMonthly);
             }
             const monthsSaved = monthsNow && newEtaMonths ? Math.max(0, monthsNow - newEtaMonths) : null;

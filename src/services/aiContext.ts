@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma";
 import { calculateBurnRate, calculateMonthlySavingsRate, calculateRunway, categoryBreakdown, monthlyTrend, calculateAveragedMonthlyIncomeAndExpense } from "./analytics";
 import { generateText } from "./gemini";
 import { listGoals, predictETA, recommendMonthlyContribution } from "./goals";
+import { getResultantTarget } from "./goalProgress";
 import { getEnrichedBudgets } from "./budgets";
 import { getOrGenerateInvestmentSuggestion } from "./investmentEngine";
 import { formatCurrency } from "./shared/formatting";
@@ -28,13 +29,34 @@ function compactTransaction(tx: any, currency: string) {
 
 function summarizeGoal(goal: any, currency: string) {
     const targetAmount = Number(goal.targetAmount || 0);
+    const spentAmount = Math.max(0, Number(goal.spentAmount || 0));
+    const resultantTargetAmount = typeof goal.resultantTargetAmount === "number"
+        ? Math.max(0, Number(goal.resultantTargetAmount))
+        : getResultantTarget({
+            id: String(goal.id || ""),
+            title: String(goal.title || ""),
+            targetAmount,
+            currentAmount: Number(goal.currentAmount || 0),
+            spentAmount,
+            priority: Number(goal.priority || 3),
+        });
     const currentAmount = Number(goal.currentAmount || 0);
-    const progressPct = targetAmount > 0 ? Math.min(100, (currentAmount / targetAmount) * 100) : 0;
+    const remainingShortfall = Math.max(0, Number((resultantTargetAmount - currentAmount).toFixed(2)));
+    const isFunded = resultantTargetAmount <= 0 || currentAmount >= resultantTargetAmount;
+    const progressPct = typeof goal.progressPct === "number"
+        ? goal.progressPct
+        : isFunded
+            ? 100
+            : Math.max(0, Math.min(99.9, (currentAmount / resultantTargetAmount) * 100));
     const monthsLeft = monthsUntil(goal.targetDate ? new Date(goal.targetDate) : null) ?? 12;
     const goalCurrency = goal.currency || currency;
-    const monthlyContribution = goal.monthlyTarget && goal.monthlyTarget > 0
-        ? Number(goal.monthlyTarget)
-        : recommendMonthlyContribution(currentAmount, targetAmount, Math.max(1, monthsLeft));
+    const monthlyContribution = isFunded
+        ? 0
+        : goal.monthlyTarget && goal.monthlyTarget > 0
+            ? Number(goal.monthlyTarget)
+            : typeof goal.recommendedMonthlyContribution === "number"
+                ? Number(goal.recommendedMonthlyContribution)
+                : recommendMonthlyContribution(currentAmount, resultantTargetAmount, Math.max(1, monthsLeft));
 
     return {
         id: goal.id,
@@ -43,12 +65,19 @@ function summarizeGoal(goal: any, currency: string) {
         currency: goalCurrency,
         targetAmount,
         targetAmountLabel: formatCurrency(targetAmount, goalCurrency),
+        spentAmount,
+        spentAmountLabel: formatCurrency(spentAmount, goalCurrency),
+        resultantTargetAmount,
+        resultantTargetAmountLabel: formatCurrency(resultantTargetAmount, goalCurrency),
         currentAmount,
         currentAmountLabel: formatCurrency(currentAmount, goalCurrency),
+        remainingShortfall,
+        remainingShortfallLabel: formatCurrency(remainingShortfall, goalCurrency),
+        isFunded,
         progressPct: Math.round(progressPct),
         monthlyTarget: goal.monthlyTarget ?? null,
         recommendedMonthlyContribution: Math.round(monthlyContribution),
-        eta: monthlyContribution > 0 ? predictETA(currentAmount, monthlyContribution, targetAmount) : null,
+        eta: goal.eta ?? (monthlyContribution > 0 ? predictETA(currentAmount, monthlyContribution, resultantTargetAmount) : null),
         targetDate: goal.targetDate || null,
         notes: goal.notes || null,
     };
@@ -124,7 +153,10 @@ export async function buildFinancialContext(limit = 24) {
 
     // Derived: goal summary
     const totalTargetAmount = summarizedGoals.reduce((sum: number, goal: any) => sum + (goal.targetAmount || 0), 0);
+    const totalSpentAmount = summarizedGoals.reduce((sum: number, goal: any) => sum + (goal.spentAmount || 0), 0);
+    const totalResultantTargetAmount = summarizedGoals.reduce((sum: number, goal: any) => sum + (goal.resultantTargetAmount ?? goal.targetAmount ?? 0), 0);
     const totalCurrentAmount = summarizedGoals.reduce((sum: number, goal: any) => sum + (goal.currentAmount || 0), 0);
+    const totalRemainingShortfall = summarizedGoals.reduce((sum: number, goal: any) => sum + (goal.remainingShortfall || 0), 0);
     const totalGoals = summarizedGoals.length;
     const onTrackCount = summarizedGoals.filter((goal: any) => (goal.progressPct ?? 0) >= 80).length;
     const offTrackCount = summarizedGoals.filter((goal: any) => (goal.progressPct ?? 0) < 50).length;
@@ -142,7 +174,11 @@ export async function buildFinancialContext(limit = 24) {
         const g = sorted[0];
         return { id: g.id, title: g.title, targetDate: g.targetDate };
     })();
-    const overallProgressPercent = totalTargetAmount > 0 ? Math.round((totalCurrentAmount / totalTargetAmount) * 100) : 0;
+    const overallProgressPercent = totalGoals === 0
+        ? 0
+        : totalResultantTargetAmount <= 0
+            ? 100
+            : Math.min(100, Math.round((totalCurrentAmount / totalResultantTargetAmount) * 100));
 
     // Derived: month snapshot (current calendar month)
     const now = new Date();
@@ -288,7 +324,10 @@ export async function buildFinancialContext(limit = 24) {
             highestPriorityGoal,
             nearestDeadlineGoal,
             totalTargetAmount,
+            totalSpentAmount,
+            totalResultantTargetAmount,
             totalCurrentAmount,
+            totalRemainingShortfall,
             overallProgressPercent,
         },
         monthSnapshot: {
@@ -351,6 +390,8 @@ export function buildAdvisorSystemPrompt(options?: { structured?: boolean }) {
         "Use the provided financial context as the source of truth. You also have access to database query tools — use them when you need data that is more specific, more recent, or more granular than what the initial context provides.",
 
         "Base recommendations on balance, emergency fund, savings rate, burn rate, runway, goals, spending patterns, subscriptions, and other available financial information.",
+
+        "GOAL TRACKING SEMANTICS (CRITICAL): For every goal, `targetAmount` is the original total goal cost; `spentAmount` is money ALREADY SPENT toward that goal via tagged expense transactions (NOT a remaining gap or shortfall); `resultantTargetAmount` (`max(0, targetAmount - spentAmount)`) is the remaining target still needed after accounting for what was already spent; `currentAmount` is the current savings allocated toward `resultantTargetAmount`; and `remainingShortfall` (`max(0, resultantTargetAmount - currentAmount)`) is the actual remaining funding gap still left to save. Never treat `spentAmount` as money still needed.",
 
         "Be practical, protective, and realistic rather than optimistic.",
 

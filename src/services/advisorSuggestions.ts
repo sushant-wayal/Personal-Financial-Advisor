@@ -117,13 +117,20 @@ export function formatSuggestionsContext(
         lines.push(`\nGOALS (${ctx.goalSummary.totalGoals} total, ${ctx.goalSummary.onTrackCount} on track, ${ctx.goalSummary.offTrackCount} off track):`);
         if (ctx.goals && ctx.goals.length > 0) {
             for (const g of ctx.goals.slice(0, 4)) {
-                const target = formatCurrency(g.targetAmount, g.currency || currency);
+                const spentVal = Math.max(0, Number(g.spentAmount || 0));
+                const effectiveTargetVal = typeof g.resultantTargetAmount === "number"
+                    ? Math.max(0, g.resultantTargetAmount)
+                    : Math.max(0, (g.targetAmount || 0) - spentVal);
+                const target = formatCurrency(effectiveTargetVal, g.currency || currency);
                 const current = formatCurrency(g.currentAmount, g.currency || currency);
                 const daysLeft = g.targetDate
                     ? Math.max(0, Math.round((new Date(g.targetDate).getTime() - referenceDate.getTime()) / 86_400_000))
                     : null;
+                const spentNote = spentVal > 0
+                    ? `; already spent ${formatCurrency(spentVal, g.currency || currency)} of ${formatCurrency(g.targetAmount, g.currency || currency)}`
+                    : "";
                 const deadlineText = daysLeft !== null ? ` — ${daysLeft} days remaining` : "";
-                lines.push(`- "${g.title}": ${current} / ${target} (${g.progressPct}% complete${deadlineText})`);
+                lines.push(`- "${g.title}": ${current} / ${target} (${g.progressPct}% complete${spentNote}${deadlineText})`);
             }
         }
     }

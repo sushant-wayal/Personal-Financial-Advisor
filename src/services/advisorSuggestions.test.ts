@@ -148,6 +148,37 @@ describe("advisorSuggestions domain service", () => {
             // Verify stored insights accurately indicate age (e.g. 2 months ago)
             expect(summary).toContain("(2 months ago): Relocation bonus of ₹1,00,000 received");
         });
+
+        it("uses resultant target and notes already-spent amount for partially spent goals", () => {
+            const mockContext: any = {
+                profile: {
+                    balance: 50000,
+                    balanceLabel: "₹50,000",
+                    monthlyIncome: 80000,
+                    monthlyIncomeLabel: "₹80,000",
+                    monthlyExpenses: 40000,
+                    monthlyExpensesLabel: "₹40,000",
+                    currency: "INR",
+                },
+                monthlySurplusLabel: "₹40,000",
+                goalSummary: { totalGoals: 1, onTrackCount: 1, offTrackCount: 0 },
+                goals: [
+                    {
+                        id: "g-trip",
+                        title: "Goa Trip",
+                        targetAmount: 50000,
+                        spentAmount: 30000,
+                        resultantTargetAmount: 20000,
+                        currentAmount: 20000,
+                        progressPct: 100,
+                        targetDate: "2026-11-28T00:00:00Z",
+                    },
+                ],
+            };
+
+            const summary = formatSuggestionsContext(mockContext, baseDate);
+            expect(summary).toContain('"Goa Trip": ₹20,000 / ₹20,000 (100% complete; already spent ₹30,000 of ₹50,000');
+        });
     });
 
     describe("getAdvisorDynamicSuggestions", () => {
