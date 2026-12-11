@@ -6,6 +6,7 @@
 
 import { prisma } from "../../../lib/prisma";
 import { getEnrichedBudgets } from "../../budgets";
+import { reconcileGoalSpending } from "../../goalSpending";
 import { getOrGenerateInvestmentSuggestion } from "../../investmentEngine";
 import { clamp, resolveDateBounds, resolveTypeFilter } from "./advisorToolHelpers";
 import type { ToolCallRequest, ToolCallResult, ToolName } from "./advisorToolTypes";
@@ -102,7 +103,12 @@ export async function executeAdvisorTool(
                 break;
             }
             case "queryGoals": {
-                const goals = await prisma.goal.findMany({ orderBy: [{ priority: "asc" }, { createdAt: "desc" }] });
+                const rawGoals = await prisma.goal.findMany({ orderBy: [{ priority: "asc" }, { createdAt: "desc" }] });
+                const reconciledSpent = await reconcileGoalSpending(rawGoals.map((g) => g.id));
+                const goals = rawGoals.map((g) => ({
+                    ...g,
+                    spentAmount: reconciledSpent.get(g.id) ?? g.spentAmount ?? 0,
+                }));
                 data = { goals, total: goals.length };
                 break;
             }

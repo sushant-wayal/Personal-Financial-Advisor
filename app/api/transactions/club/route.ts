@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "../../../../src/lib/prisma";
 import { findOrCreateCategory } from "../../../../src/services/categorizer";
-import { getTransactionImpact } from "../../../../src/services/balance";
+import { getTransactionImpact, CREDIT_TYPES as BALANCE_CREDIT_TYPES, DEBIT_TYPES as BALANCE_DEBIT_TYPES } from "../../../../src/services/balance";
+import { isEligibleGoalTransaction, reconcileGoalSpending } from "../../../../src/services/goalSpending";
 
-const CREDIT_TYPES = new Set(["CREDIT", "SALARY", "REFUND", "INCOME"]);
-const DEBIT_TYPES = new Set(["DEBIT", "TRANSFER", "SUBSCRIPTION", "EXPENSE"]);
+const CREDIT_TYPES = new Set([...BALANCE_CREDIT_TYPES, "CREDIT CARD DEPOSIT"]);
+const DEBIT_TYPES = new Set([...BALANCE_DEBIT_TYPES, "CREDIT CARD PURCHASE"]);
 
 type ClubBody = {
     transactionIds?: unknown;
@@ -14,6 +15,7 @@ type ClubBody = {
     paymentMethod?: unknown;
     bankName?: unknown;
     transactionType?: unknown;
+    goalId?: unknown;
     notes?: unknown;
 };
 
@@ -48,7 +50,7 @@ export async function POST(req: Request) {
 
         const selected = await prisma.transaction.findMany({
             where: { id: { in: ids } },
-            include: { category: true },
+            include: { category: true, goal: { select: { id: true, title: true } } },
         });
         if (selected.length !== ids.length) {
             return NextResponse.json({ error: "One or more selected transactions no longer exist" }, { status: 409 });
@@ -105,9 +107,39 @@ export async function POST(req: Request) {
                 bankName: transaction.bankName,
                 notes: transaction.notes,
                 category: transaction.category?.name ?? null,
+                goalId: transaction.goalId ?? null,
+                goalTitle: transaction.goal?.title ?? null,
                 source: transaction.source,
             }];
         });
+
+        const clubEligible = isEligibleGoalTransaction(transactionType, transactionType);
+        let clubGoalId: string | null = null;
+        if (clubEligible) {
+            if (body.goalId !== undefined) {
+                const trimmedGoalId = typeof body.goalId === "string" ? body.goalId.trim() : "";
+                clubGoalId = trimmedGoalId || null;
+            } else {
+                const sourceGoalIds = Array.from(new Set(
+                    selected.map((transaction) => transaction.goalId).filter((gid): gid is string => Boolean(gid)),
+                ));
+                if (sourceGoalIds.length === 1) {
+                    clubGoalId = sourceGoalIds[0];
+                }
+            }
+        }
+
+        if (clubGoalId) {
+            const targetGoal = await prisma.goal.findUnique({ where: { id: clubGoalId }, select: { id: true } });
+            if (!targetGoal) {
+                return NextResponse.json({ error: "Selected goal not found" }, { status: 400 });
+            }
+        }
+
+        const affectedGoalIds = Array.from(new Set(
+            [...selected.map((transaction) => transaction.goalId), clubGoalId].filter((gid): gid is string => Boolean(gid)),
+        ));
+
         const previousImpact = selected.reduce(
             (total, transaction) => total + getTransactionImpact(transaction.amount, transaction.type, transaction.transactionType),
             0,
@@ -127,6 +159,7 @@ export async function POST(req: Request) {
                     source: "clubbed",
                     transactionType,
                     type: transactionType,
+                    goalId: clubGoalId,
                     notes: optionalText(body.notes),
                     confidence: 1,
                     rawText: "",
@@ -135,7 +168,7 @@ export async function POST(req: Request) {
                     clubbedSourceIds: JSON.stringify(sourceIds),
                     clubbedSources: JSON.stringify(sourceSnapshots),
                 },
-                include: { category: true },
+                include: { category: true, goal: { select: { id: true, title: true } } },
             });
 
             const balanceDelta = nextImpact - previousImpact;
@@ -145,6 +178,11 @@ export async function POST(req: Request) {
                     data: { balance: { increment: balanceDelta } },
                 });
             }
+
+            if (affectedGoalIds.length > 0) {
+                await reconcileGoalSpending(affectedGoalIds, tx);
+            }
+
             return transaction;
         });
 

@@ -4,8 +4,7 @@ import { findOrCreateCategory, teachMerchantCategory } from "../../../../src/ser
 import { getTransactionImpact, updateProfileBalanceBy } from "../../../../src/services/balance";
 import {
     isEligibleGoalTransaction,
-    handleGoalSpendingTransition,
-    revertGoalSpending,
+    reconcileGoalSpending,
 } from "../../../../src/services/goalSpending";
 import { removeEfTxOverrides, setEfTxOverride } from "../../../../src/services/efOverrides";
 
@@ -52,57 +51,63 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         const category = body.category ? await findOrCreateCategory(body.category) : undefined;
         const transactionType = body.transactionType?.trim().toUpperCase() || undefined;
 
-        const oldEligible = isEligibleGoalTransaction(existing.type, existing.transactionType);
-        const effectiveType = transactionType || existing.transactionType || existing.type;
-        const newEligible = isEligibleGoalTransaction(effectiveType, effectiveType);
+        const existingEffectiveType = (existing.transactionType && existing.transactionType !== "OTHER")
+            ? existing.transactionType
+            : existing.type;
+        const effectiveType = transactionType || existingEffectiveType || existing.transactionType || existing.type;
+        const newEligible = isEligibleGoalTransaction(transactionType || existing.type, effectiveType);
 
         let nextGoalId: string | null | undefined = undefined;
         if (body.goalId !== undefined) {
-            nextGoalId = newEligible && body.goalId ? body.goalId.trim() : null;
+            const trimmedGoalId = typeof body.goalId === "string" ? body.goalId.trim() : "";
+            nextGoalId = newEligible && trimmedGoalId ? trimmedGoalId : null;
         } else if (!newEligible && existing.goalId) {
             nextGoalId = null;
         }
 
-        const tx = await prisma.transaction.update({
-            where: { id },
-            data: {
-                ...(body.merchant !== undefined ? { merchant: body.merchant.trim() || "Unknown" } : {}),
-                ...(amount !== undefined ? { amount } : {}),
-                ...(timestamp ? { timestamp } : {}),
-                ...(category ? { categoryId: category.id } : {}),
-                ...(transactionType ? { type: transactionType } : {}),
-                ...(nextGoalId !== undefined ? { goalId: nextGoalId } : {}),
-                ...(body.notes !== undefined ? { notes: cleanOptional(body.notes) } : {}),
-                confidence: category ? 0.98 : undefined,
-            },
-            include: { category: true, goal: { select: { id: true, title: true } } },
-        });
-
-        await prisma.$executeRaw`
-            UPDATE "Transaction"
-            SET "paymentMethod" = ${cleanOptional(body.paymentMethod)},
-                "bankName" = ${cleanOptional(body.bankName)},
-                "transactionType" = ${transactionType || tx.type}
-            WHERE "id" = ${id}
-        `;
-
-        if (category) {
-            await teachMerchantCategory(tx.merchant, category.name);
+        if (nextGoalId) {
+            const targetGoal = await prisma.goal.findUnique({
+                where: { id: nextGoalId },
+                select: { id: true },
+            });
+            if (!targetGoal) {
+                return NextResponse.json({ error: "Selected goal not found" }, { status: 400 });
+            }
         }
 
         const oldImpact = getTransactionImpact(existing.amount, existing.type, existing.transactionType);
         const newAmount = amount ?? existing.amount;
-        const newImpact = getTransactionImpact(newAmount, effectiveType, effectiveType);
-        await updateProfileBalanceBy(newImpact - oldImpact);
+        const newType = transactionType || existing.type;
+        const newTransactionType = transactionType || existing.transactionType || existing.type;
+        const newImpact = getTransactionImpact(newAmount, newType, newTransactionType);
 
-        await handleGoalSpendingTransition({
-            oldGoalId: existing.goalId,
-            newGoalId: nextGoalId !== undefined ? nextGoalId : existing.goalId,
-            oldAmount: existing.amount,
-            newAmount,
-            oldIsEligible: oldEligible,
-            newIsEligible: newEligible,
+        const tx = await prisma.$transaction(async (db) => {
+            const updated = await db.transaction.update({
+                where: { id },
+                data: {
+                    ...(body.merchant !== undefined ? { merchant: body.merchant.trim() || "Unknown" } : {}),
+                    ...(amount !== undefined ? { amount } : {}),
+                    ...(timestamp ? { timestamp } : {}),
+                    ...(category ? { categoryId: category.id } : {}),
+                    ...(transactionType ? { type: transactionType, transactionType } : {}),
+                    ...(body.paymentMethod !== undefined ? { paymentMethod: cleanOptional(body.paymentMethod) } : {}),
+                    ...(body.bankName !== undefined ? { bankName: cleanOptional(body.bankName) } : {}),
+                    ...(nextGoalId !== undefined ? { goalId: nextGoalId } : {}),
+                    ...(body.notes !== undefined ? { notes: cleanOptional(body.notes) } : {}),
+                    confidence: category ? 0.98 : undefined,
+                },
+                include: { category: true, goal: { select: { id: true, title: true } } },
+            });
+
+            await updateProfileBalanceBy(newImpact - oldImpact, db);
+            await reconcileGoalSpending([existing.goalId, updated.goalId], db);
+
+            return updated;
         });
+
+        if (category) {
+            await teachMerchantCategory(tx.merchant, category.name);
+        }
 
         if (body.efClassification !== undefined || body.efExcludedReason !== undefined) {
             await setEfTxOverride(id, {
@@ -126,14 +131,14 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
             return NextResponse.json({ error: "transaction not found" }, { status: 404 });
         }
 
-        await prisma.transaction.delete({ where: { id } });
-
-        if (existing.goalId && isEligibleGoalTransaction(existing.type, existing.transactionType)) {
-            await revertGoalSpending(existing.goalId, existing.amount);
-        }
-
         const impact = getTransactionImpact(existing.amount, existing.type, existing.transactionType);
-        await updateProfileBalanceBy(-impact);
+
+        await prisma.$transaction(async (db) => {
+            await db.transaction.delete({ where: { id } });
+            await reconcileGoalSpending([existing.goalId], db);
+            await updateProfileBalanceBy(-impact, db);
+        });
+
         await removeEfTxOverrides([id]);
         return NextResponse.json({ ok: true });
     } catch (e: unknown) {

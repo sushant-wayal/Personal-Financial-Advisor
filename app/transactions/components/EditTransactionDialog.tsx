@@ -197,6 +197,14 @@ export function EditTransactionDialog({
                                     <SelectItem value="INCOME">Income</SelectItem>
                                     <SelectItem value="SALARY">Salary</SelectItem>
                                     <SelectItem value="REFUND">Refund</SelectItem>
+                                    <SelectItem value="TRANSFER">Transfer</SelectItem>
+                                    <SelectItem value="SUBSCRIPTION">Subscription</SelectItem>
+                                    {editFormData.transactionType &&
+                                        !["DEBIT", "CREDIT", "EXPENSE", "INCOME", "SALARY", "REFUND", "TRANSFER", "SUBSCRIPTION"].includes(editFormData.transactionType.toUpperCase()) && (
+                                            <SelectItem value={editFormData.transactionType.toUpperCase()}>
+                                                {editFormData.transactionType.toUpperCase()}
+                                            </SelectItem>
+                                        )}
                                 </SelectContent>
                             </Select>
                         </label>

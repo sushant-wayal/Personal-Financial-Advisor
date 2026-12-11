@@ -6,7 +6,7 @@ import { autoCategorize, findOrCreateCategory } from "./categorizer";
 import { getTransactionImpact, updateProfileBalanceBy } from "./balance";
 import { adviseGoals } from "./GoalAdvisorService";
 import { getGoalOverview } from "./goals";
-import { isEligibleGoalTransaction, applyGoalSpending } from "./goalSpending";
+import { isEligibleGoalTransaction, reconcileGoalSpending } from "./goalSpending";
 
 type TransactionIngestionInput = {
     raw?: string;
@@ -408,6 +408,16 @@ export async function ingestTransaction(input: TransactionIngestionInput) {
             sourceMessageId,
         });
 
+        const trimmedGoalId = typeof input.goalId === "string" ? input.goalId.trim() : "";
+        let validGoalId: string | null = null;
+        if (trimmedGoalId && isEligibleGoalTransaction(input.type, transactionType)) {
+            const existingGoal = await prisma.goal.findUnique({
+                where: { id: trimmedGoalId },
+                select: { id: true },
+            });
+            validGoalId = existingGoal?.id ?? null;
+        }
+
         const tx = await prisma.transaction.create({
             data: {
                 amount: Number.isFinite(amount) ? amount : 0,
@@ -422,7 +432,7 @@ export async function ingestTransaction(input: TransactionIngestionInput) {
                 type: transactionType,
                 notes: input.notes || null,
                 confidence: typeof input.confidence === "number" ? Math.min(input.confidence, 1) : 1,
-                goalId: isEligibleGoalTransaction(input.type, transactionType) && input.goalId ? input.goalId.trim() : null,
+                goalId: validGoalId,
                 rawText: input.rawText || raw,
                 raw,
             } as any,
@@ -439,7 +449,7 @@ export async function ingestTransaction(input: TransactionIngestionInput) {
         });
 
         if (tx.goalId && isEligibleGoalTransaction(input.type, transactionType)) {
-            await applyGoalSpending(tx.goalId, tx.amount);
+            await reconcileGoalSpending([tx.goalId]);
         }
 
         await applyTransactionSideEffects(tx.amount, transactionType, timestamp);

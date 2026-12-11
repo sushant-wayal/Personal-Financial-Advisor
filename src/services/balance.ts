@@ -29,9 +29,9 @@ export function getTransactionImpact(amount: number, type?: string | null, trans
     return -normalizedAmount;
 }
 
-export async function updateProfileBalanceBy(delta: number) {
+export async function updateProfileBalanceBy(delta: number, client: Prisma.TransactionClient | typeof prisma = prisma) {
     if (!Number.isFinite(delta) || delta === 0) return;
-    await prisma.financialProfile.update({
+    await client.financialProfile.update({
         where: { id: "default" },
         data: { balance: { increment: delta } },
     });

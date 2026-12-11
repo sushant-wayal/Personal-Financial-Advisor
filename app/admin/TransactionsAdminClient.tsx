@@ -253,7 +253,12 @@ export default function TransactionsAdminClient() {
             if (!res.ok) throw new Error("update failed");
             return res.json();
         },
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["transactions"] });
+            queryClient.invalidateQueries({ queryKey: ["goals"] });
+            queryClient.invalidateQueries({ queryKey: ["goalOverview"] });
+            queryClient.invalidateQueries({ queryKey: ["dashboardData"] });
+        },
     });
 
     const deleteMutation = useMutation({
@@ -271,7 +276,12 @@ export default function TransactionsAdminClient() {
         onError: (_err, _id, context: { previous?: Tx[] } | undefined) => {
             if (context?.previous) queryClient.setQueryData(["transactions"], context.previous);
         },
-        onSettled: () => queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+        onSettled: () => {
+            queryClient.invalidateQueries({ queryKey: ["transactions"] });
+            queryClient.invalidateQueries({ queryKey: ["goals"] });
+            queryClient.invalidateQueries({ queryKey: ["goalOverview"] });
+            queryClient.invalidateQueries({ queryKey: ["dashboardData"] });
+        },
     });
 
     const bulkDeleteMutation = useMutation({
@@ -300,7 +310,12 @@ export default function TransactionsAdminClient() {
         onError: (_err, _payload, context: { previous?: Tx[] } | undefined) => {
             if (context?.previous) queryClient.setQueryData(["transactions"], context.previous);
         },
-        onSettled: () => queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+        onSettled: () => {
+            queryClient.invalidateQueries({ queryKey: ["transactions"] });
+            queryClient.invalidateQueries({ queryKey: ["goals"] });
+            queryClient.invalidateQueries({ queryKey: ["goalOverview"] });
+            queryClient.invalidateQueries({ queryKey: ["dashboardData"] });
+        },
     });
 
     function toggleSelected(id: string, checked: boolean) {

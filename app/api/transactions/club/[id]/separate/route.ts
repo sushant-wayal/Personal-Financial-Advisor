@@ -2,10 +2,11 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "../../../../../../src/lib/prisma";
 import { findOrCreateCategory } from "../../../../../../src/services/categorizer";
-import { getTransactionImpact } from "../../../../../../src/services/balance";
+import { getTransactionImpact, CREDIT_TYPES as BALANCE_CREDIT_TYPES, DEBIT_TYPES as BALANCE_DEBIT_TYPES } from "../../../../../../src/services/balance";
+import { isEligibleGoalTransaction, reconcileGoalSpending } from "../../../../../../src/services/goalSpending";
 
-const CREDIT_TYPES = new Set(["CREDIT", "SALARY", "REFUND", "INCOME"]);
-const DEBIT_TYPES = new Set(["DEBIT", "TRANSFER", "SUBSCRIPTION", "EXPENSE"]);
+const CREDIT_TYPES = new Set([...BALANCE_CREDIT_TYPES, "CREDIT CARD DEPOSIT"]);
+const DEBIT_TYPES = new Set([...BALANCE_DEBIT_TYPES, "CREDIT CARD PURCHASE"]);
 
 type SourceSnapshot = {
     id: string;
@@ -18,6 +19,8 @@ type SourceSnapshot = {
     bankName?: string | null;
     notes?: string | null;
     category?: string | null;
+    goalId?: string | null;
+    goalTitle?: string | null;
     source?: string;
 };
 
@@ -64,6 +67,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             ? getTransactionImpact(Math.abs(remainingImpact), nextType, nextType)
             : remainingImpact;
 
+        const candidateGoalIds = [source.goalId, remainingSource?.goalId].filter(
+            (gid): gid is string => typeof gid === "string" && Boolean(gid.trim()),
+        );
+        const existingGoals = candidateGoalIds.length
+            ? await prisma.goal.findMany({ where: { id: { in: candidateGoalIds } }, select: { id: true } })
+            : [];
+        const validGoalIds = new Set(existingGoals.map((g) => g.id));
+
+        const resolveSnapshotGoalId = (snapshot?: SourceSnapshot | null) => {
+            if (!snapshot?.goalId) return null;
+            const trimmed = snapshot.goalId.trim();
+            if (!trimmed || !validGoalIds.has(trimmed)) return null;
+            return isEligibleGoalTransaction(snapshot.type, snapshot.transactionType) ? trimmed : null;
+        };
+
+        const sourceGoalId = resolveSnapshotGoalId(source);
+        const remainingGoalId = remainingSource ? resolveSnapshotGoalId(remainingSource) : null;
+        const remainingClubGoalId = remaining.length > 1 && club.goalId && isEligibleGoalTransaction(nextType, nextType)
+            ? club.goalId
+            : null;
+        const affectedGoalIds = Array.from(new Set(
+            [club.goalId, sourceGoalId, remainingGoalId, remainingClubGoalId].filter((gid): gid is string => Boolean(gid)),
+        ));
+
         await prisma.$transaction(async (tx) => {
             await tx.transaction.create({
                 data: {
@@ -76,6 +103,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                     bankName: source.bankName,
                     notes: source.notes,
                     categoryId: sourceCategory?.id,
+                    goalId: sourceGoalId,
                     source: source.source || "separated",
                     rawText: "",
                     raw: JSON.stringify({ separatedFrom: club.id, originalId: source.id }),
@@ -93,6 +121,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                         bankName: remainingSource.bankName,
                         notes: remainingSource.notes,
                         categoryId: remainingCategory?.id,
+                        goalId: remainingGoalId,
                         source: remainingSource.source || "separated",
                         rawText: "",
                         raw: JSON.stringify({ separatedFrom: club.id, originalId: remainingSource.id }),
@@ -106,6 +135,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                         amount: Math.abs(remainingImpact),
                         type: nextType,
                         transactionType: nextType,
+                        goalId: remainingClubGoalId,
                         clubbedSourceIds: JSON.stringify(remaining.map((item) => item.id)),
                         clubbedSources: JSON.stringify(remaining),
                         raw: JSON.stringify({ clubbedSourceIds: remaining.map((item) => item.id) }),
@@ -120,6 +150,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
                     where: { id: "default" },
                     data: { balance: { increment: delta } },
                 });
+            }
+            if (affectedGoalIds.length > 0) {
+                await reconcileGoalSpending(affectedGoalIds, tx);
             }
         });
         return NextResponse.json({ ok: true });

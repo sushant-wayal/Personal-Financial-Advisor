@@ -4,6 +4,7 @@ import {
     applyGoalSpending,
     revertGoalSpending,
     handleGoalSpendingTransition,
+    reconcileGoalSpending,
 } from "./goalSpending";
 
 describe("goalSpending Service", () => {
@@ -25,6 +26,7 @@ describe("goalSpending Service", () => {
             expect(isEligibleGoalTransaction("REFUND")).toBe(false);
             expect(isEligibleGoalTransaction("INCOME")).toBe(false);
             expect(isEligibleGoalTransaction(null, "CREDIT")).toBe(false);
+            expect(isEligibleGoalTransaction("CREDIT", "OTHER")).toBe(false);
         });
     });
 
@@ -260,6 +262,61 @@ describe("goalSpending Service", () => {
             expect(mockGoals["goal-1"].spentAmount).toBe(1000);
             expect(mockGoals["goal-1"].currentAmount).toBe(10000);
             expect(mockGoals["goal-1"].targetAmount).toBe(50000);
+        });
+    });
+
+    describe("reconcileGoalSpending", () => {
+        it("recomputes spentAmount from eligible transactions and heals drifted goal totals", async () => {
+            const goals = [
+                { id: "goal-1", spentAmount: 9500 },
+                { id: "goal-2", spentAmount: 400 },
+                { id: "goal-3", spentAmount: 1200 },
+            ];
+            const transactions = [
+                { goalId: "goal-1", amount: 1200.5, type: "DEBIT", transactionType: "DEBIT" },
+                { goalId: "goal-1", amount: -299.5, type: "EXPENSE", transactionType: "EXPENSE" },
+                { goalId: "goal-1", amount: 5000, type: "CREDIT", transactionType: "CREDIT" },
+                { goalId: "goal-3", amount: 1200, type: "DEBIT", transactionType: "OTHER" },
+            ];
+
+            const mockUpdate = vi.fn().mockResolvedValue({});
+            const mockClient: any = {
+                goal: {
+                    findMany: vi.fn().mockResolvedValue(goals),
+                    update: mockUpdate,
+                },
+                transaction: {
+                    findMany: vi.fn().mockResolvedValue(transactions),
+                },
+            };
+
+            const result = await reconcileGoalSpending(undefined, mockClient);
+
+            expect(result.get("goal-1")).toBe(1500);
+            expect(result.get("goal-2")).toBe(0);
+            expect(result.get("goal-3")).toBe(1200);
+            expect(mockUpdate).toHaveBeenCalledTimes(2);
+            expect(mockUpdate).toHaveBeenCalledWith({
+                where: { id: "goal-1" },
+                data: { spentAmount: 1500 },
+            });
+            expect(mockUpdate).toHaveBeenCalledWith({
+                where: { id: "goal-2" },
+                data: { spentAmount: 0 },
+            });
+        });
+
+        it("returns empty map without querying when explicit goalIds list is empty", async () => {
+            const mockClient: any = {
+                goal: { findMany: vi.fn(), update: vi.fn() },
+                transaction: { findMany: vi.fn() },
+            };
+
+            const result = await reconcileGoalSpending([], mockClient);
+
+            expect(result.size).toBe(0);
+            expect(mockClient.goal.findMany).not.toHaveBeenCalled();
+            expect(mockClient.transaction.findMany).not.toHaveBeenCalled();
         });
     });
 });

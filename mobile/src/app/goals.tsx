@@ -19,7 +19,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view
 import { MaterialIcons } from "@expo/vector-icons";
 import { DatePickerModal } from "../components/DatePickerModal";
 import { ConfirmModal } from "../components/ConfirmModal";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { GoalsSkeleton, Skeleton } from "../components/LoadingSkeleton";
 import { formatCurrencyAmount, getCurrencySymbol, useCurrency, formatIndianAmountInput, parseIndianAmountInput } from "../providers/CurrencyProvider";
@@ -349,25 +349,24 @@ export default function GoalsScreen() {
     return data;
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-
-    (async () => {
-      try {
-        await load();
-        if (!mounted) return;
-        setError(null);
-      } catch (e: unknown) {
-        if (mounted) setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      load()
+        .then(() => {
+          if (active) setError(null);
+        })
+        .catch((e: unknown) => {
+          if (active) setError(e instanceof Error ? e.message : String(e));
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [load]),
+  );
 
   useEffect(() => {
     const onBackPress = () => {

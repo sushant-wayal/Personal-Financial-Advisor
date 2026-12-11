@@ -9,9 +9,67 @@ type PrismaClientOrTx = PrismaClient | Prisma.TransactionClient;
  * Only debit/expense/spending transactions are eligible. Income/credit transactions are not.
  */
 export function isEligibleGoalTransaction(type?: string | null, transactionType?: string | null): boolean {
-    const raw = (transactionType || type || "").trim().toUpperCase();
+    const cleanTxType = transactionType?.trim().toUpperCase();
+    const cleanType = type?.trim().toUpperCase();
+    const raw = (cleanTxType && cleanTxType !== "OTHER" ? cleanTxType : cleanType || cleanTxType || "");
     if (!raw) return true; // Default transaction in the system is debit/expense
     return !CREDIT_TYPES.has(raw);
+}
+
+/**
+ * Recomputes and persists exact `spentAmount` for the given goals (or all goals if omitted)
+ * directly from eligible tagged transactions in the database.
+ */
+export async function reconcileGoalSpending(
+    goalIds?: Array<string | null | undefined>,
+    client: PrismaClientOrTx = prisma,
+): Promise<Map<string, number>> {
+    const result = new Map<string, number>();
+    const txModel = (client as Partial<PrismaClient>).transaction;
+    const goalModel = (client as Partial<PrismaClient>).goal;
+    if (!txModel?.findMany || !goalModel?.findMany || !goalModel?.update) {
+        return result;
+    }
+
+    const filterIds = goalIds !== undefined
+        ? Array.from(new Set(goalIds.map((id) => (typeof id === "string" ? id.trim() : "")).filter(Boolean)))
+        : undefined;
+
+    if (filterIds && filterIds.length === 0) {
+        return result;
+    }
+
+    const [goals, taggedTransactions] = await Promise.all([
+        goalModel.findMany({
+            where: filterIds ? { id: { in: filterIds } } : undefined,
+            select: { id: true, spentAmount: true },
+        }),
+        txModel.findMany({
+            where: filterIds ? { goalId: { in: filterIds } } : { goalId: { not: null } },
+            select: { goalId: true, amount: true, type: true, transactionType: true },
+        }),
+    ]);
+
+    const totals = new Map<string, number>();
+    for (const tx of taggedTransactions) {
+        if (!tx.goalId) continue;
+        if (!isEligibleGoalTransaction(tx.type, tx.transactionType)) continue;
+        const nextTotal = (totals.get(tx.goalId) ?? 0) + Math.abs(tx.amount || 0);
+        totals.set(tx.goalId, nextTotal);
+    }
+
+    for (const goal of goals) {
+        const computedSpent = Number((totals.get(goal.id) ?? 0).toFixed(2));
+        result.set(goal.id, computedSpent);
+        if (Math.abs((goal.spentAmount || 0) - computedSpent) > 0.001) {
+            await goalModel.update({
+                where: { id: goal.id },
+                data: { spentAmount: computedSpent },
+            });
+        }
+    }
+
+    return result;
 }
 
 /**

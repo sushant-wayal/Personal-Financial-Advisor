@@ -67,6 +67,8 @@ type ClubSource = {
   type: string;
   transactionType: string;
   category?: string | null;
+  goalId?: string | null;
+  goalTitle?: string | null;
 };
 
 type SheetName = "advanced" | "time" | "category" | "type" | null;
@@ -288,6 +290,7 @@ async function clubTransactions(input: {
   paymentMethod: string;
   bankName: string;
   transactionType: string;
+  goalId?: string | null;
   notes: string;
 }) {
   const res = await fetch(apiUrl("/api/transactions/club"), {
@@ -556,7 +559,10 @@ export default function TransactionsScreen() {
     selectedGoalId !== null ||
     Boolean(filterSearch || filterMerchant || filterMin || filterMax);
 
-  const isEligibleGoalType = (type: string) => !CREDIT_TRANSACTION_TYPES.has(type) && !["CREDIT", "SALARY", "REFUND", "INCOME"].includes(type.toUpperCase());
+  const isEligibleGoalType = (type: string) => {
+    const normalized = type.trim().toUpperCase();
+    return !normalized || !["CREDIT", "CREDITED", "SALARY", "REFUND", "INCOME", "PPF WITHDRAWAL", "EPF WITHDRAWAL"].includes(normalized);
+  };
   const timeLabel = TIME_OPTIONS.find((option) => option.id === timeRange)?.label ?? "All Time";
   const customRangeLabel = timeRange === "custom" ? `${compactDateLabel(customFrom)} - ${compactDateLabel(customTo)}` : timeLabel;
   const calendarDays = useMemo(() => buildCalendarDays(visibleMonth), [visibleMonth]);
@@ -830,6 +836,10 @@ export default function TransactionsScreen() {
     const parts = datePartsFromTimestamp(latest.timestamp);
     const latestDate = parseDateKey(parts.dateKey) ?? new Date();
 
+    const netType = netAmount >= 0 ? "CREDIT" : "DEBIT";
+    const taggedGoalIds = Array.from(new Set(selected.map((item) => item.goalId).filter((gid): gid is string => Boolean(gid))));
+    const inheritedGoalId = isEligibleGoalType(netType) && taggedGoalIds.length === 1 ? taggedGoalIds[0] : "";
+
     resetAddForm();
     setClubSourceIds(selected.map((item) => item.id));
     setAddAmount(Math.abs(netAmount).toFixed(2));
@@ -837,7 +847,8 @@ export default function TransactionsScreen() {
     setAddCategory(latest.category?.name ?? "");
     setAddMethod(latest.paymentMethod ?? "");
     setAddBank(latest.bankName ?? "");
-    setAddType(netAmount >= 0 ? "CREDIT" : "DEBIT");
+    setAddType(netType);
+    setAddGoalId(inheritedGoalId);
     setAddDateKey(parts.dateKey);
     setAddDateMonth(new Date(latestDate.getFullYear(), latestDate.getMonth(), 1));
     setAddHour(parts.hour);
@@ -918,6 +929,7 @@ export default function TransactionsScreen() {
           paymentMethod: payload.paymentMethod,
           bankName: payload.bankName,
           transactionType: payload.transactionType,
+          goalId: payload.goalId,
           notes: payload.notes,
         });
       } else if (editingTransaction) {
@@ -1121,6 +1133,12 @@ export default function TransactionsScreen() {
               <View style={styles.clubbedBadge}>
                 <MaterialIcons name="call-merge" size={13} color="#d0bcff" />
                 <Text style={styles.clubbedBadgeText}>CLUBBED</Text>
+              </View>
+            ) : null}
+            {item.goal?.title ? (
+              <View style={styles.goalBadge}>
+                <MaterialIcons name="track-changes" size={12} color="#7dffa2" />
+                <Text style={styles.goalBadgeText}>{item.goal.title}</Text>
               </View>
             ) : null}
             {category ? <Text style={styles.metaText}>{category}</Text> : null}
@@ -1369,7 +1387,10 @@ export default function TransactionsScreen() {
                   <View key={source.id} style={styles.originalCard}>
                     <View style={styles.originalCopy}>
                       <Text style={styles.originalMerchant}>{source.merchant || "Unknown"}</Text>
-                      <Text style={styles.originalMeta}>{formatDate(source.timestamp)} · {source.category || source.transactionType}</Text>
+                      <Text style={styles.originalMeta}>
+                        {formatDate(source.timestamp)} · {source.category || source.transactionType}
+                        {source.goalTitle ? ` · ${source.goalTitle}` : ""}
+                      </Text>
                     </View>
                     <Text style={[styles.originalAmount, credit ? styles.credit : styles.debit]}>
                       {credit ? "+" : "-"}{currencySymbol}{Math.abs(source.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -2242,6 +2263,8 @@ const styles = StyleSheet.create({
   merchant: { color: "#ffffff", fontSize: fs(16), lineHeight: 24, fontWeight: "500", fontFamily: "Inter" },
   clubbedBadge: { flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 3, marginRight: 8, paddingHorizontal: 6, height: 21, borderRadius: 999, backgroundColor: "rgba(208,188,255,0.12)", borderWidth: 1, borderColor: "rgba(208,188,255,0.35)" },
   clubbedBadgeText: { color: "#d0bcff", fontFamily: "JetBrains Mono", fontSize: fs(8), lineHeight: 11, fontWeight: "800", letterSpacing: 0.7 },
+  goalBadge: { flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 3, marginRight: 8, paddingHorizontal: 6, height: 21, borderRadius: 999, backgroundColor: "rgba(125,255,162,0.12)", borderWidth: 1, borderColor: "rgba(125,255,162,0.28)" },
+  goalBadgeText: { color: "#7dffa2", fontFamily: "JetBrains Mono", fontSize: fs(8), lineHeight: 11, fontWeight: "700", letterSpacing: 0.4 },
   date: {
     color: "#c4c7c8",
     marginTop: 4,

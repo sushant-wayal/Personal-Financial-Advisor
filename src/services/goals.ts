@@ -3,6 +3,7 @@ import { estimateForecast } from "./GoalForecastService";
 import { computeHealthStatus, computeConfidenceScore } from "./GoalFeasibilityService";
 import { allocateMonthlyCapacity, simulateCapacityShift } from "./GoalAllocationService";
 import { buildGoalProgressSignals, deriveGoalProgress } from "./goalProgress";
+import { reconcileGoalSpending } from "./goalSpending";
 import { getEmergencyFundStatus } from "./emergencyFund";
 import { getOrGenerateInvestmentSuggestion } from "./investmentEngine";
 import { formatCurrency } from "./shared/formatting";
@@ -233,8 +234,14 @@ async function loadDerivedGoals(providedEfStatus?: Awaited<ReturnType<typeof get
         buildGoalProgressSignals(providedEfStatus),
     ]);
 
+    const reconciledSpent = await reconcileGoalSpending(goals.map((g) => g.id));
+    const syncedGoals = goals.map((g) => ({
+        ...g,
+        spentAmount: reconciledSpent.get(g.id) ?? g.spentAmount ?? 0,
+    }));
+
     return {
-        goals: deriveGoalProgress(goals as GoalRecord[], signals),
+        goals: deriveGoalProgress(syncedGoals as GoalRecord[], signals),
         signals,
     };
 }
@@ -269,13 +276,19 @@ export async function getGoalOverview() {
         }).catch(() => null),
     ]);
 
+    const reconciledSpent = await reconcileGoalSpending(rawGoals.map((g) => g.id));
+    const syncedRawGoals = rawGoals.map((g) => ({
+        ...g,
+        spentAmount: reconciledSpent.get(g.id) ?? g.spentAmount ?? 0,
+    }));
+
     const [efStatus, investmentData] = await Promise.all([
-        getEmergencyFundStatus({ goals: rawGoals }),
+        getEmergencyFundStatus({ goals: syncedRawGoals }),
         getOrGenerateInvestmentSuggestion().catch(() => null),
     ]);
 
     const signals = await buildGoalProgressSignals(efStatus);
-    const goals = deriveGoalProgress(rawGoals as GoalRecord[], signals);
+    const goals = deriveGoalProgress(syncedRawGoals as GoalRecord[], signals);
 
     const effectiveCapacity = signals.availableGoalCapacity;
 

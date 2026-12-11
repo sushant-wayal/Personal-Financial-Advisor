@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw } from "lucide-react";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { DeleteTransactionDialogs } from "./components/DeleteTransactionDialogs"
 import { TransactionsPagination } from "./components/TransactionsPagination";
 
 export default function TransactionsClient() {
+    const queryClient = useQueryClient();
     const filters = useTransactionFilters();
     const { queryState, updateQuery, resetFilters } = filters;
 
@@ -109,7 +111,12 @@ export default function TransactionsClient() {
             }
             setIsEditDialogOpen(false);
             setEditingTransaction(null);
-            await refetchTransactions();
+            await Promise.all([
+                refetchTransactions(),
+                queryClient.invalidateQueries({ queryKey: ["goals"] }),
+                queryClient.invalidateQueries({ queryKey: ["goalOverview"] }),
+                queryClient.invalidateQueries({ queryKey: ["dashboardData"] }),
+            ]);
         } catch (err) {
             setEditError(err instanceof Error ? err.message : String(err));
         } finally {
@@ -128,7 +135,12 @@ export default function TransactionsClient() {
                 throw new Error(errData.error || "Failed to delete transaction");
             }
             setDeletingTransactionId(null);
-            await refetchTransactions();
+            await Promise.all([
+                refetchTransactions(),
+                queryClient.invalidateQueries({ queryKey: ["goals"] }),
+                queryClient.invalidateQueries({ queryKey: ["goalOverview"] }),
+                queryClient.invalidateQueries({ queryKey: ["dashboardData"] }),
+            ]);
         } catch (err) {
             setDeleteError(err instanceof Error ? err.message : String(err));
         } finally {
