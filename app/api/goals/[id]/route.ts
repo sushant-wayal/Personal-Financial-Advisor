@@ -14,7 +14,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             return NextResponse.json({ error: "missing fields" }, { status: 400 });
         }
 
-        const allowedKeys = new Set(["title", "targetAmount", "currentAmount", "monthlyTarget", "targetDate", "priority", "notes"]);
+        const allowedKeys = new Set(["title", "targetAmount", "currentAmount", "monthlyTarget", "targetDate", "priority", "notes", "status"]);
         const unknownKeys = Object.keys(body).filter((key) => !allowedKeys.has(key));
         if (unknownKeys.length > 0) {
             return NextResponse.json({ error: `unknown fields: ${unknownKeys.join(", ")}` }, { status: 400 });
@@ -73,8 +73,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             }
         }
 
-        if ("notes" in body && typeof body.notes === "string") {
-            patch.notes = body.notes;
+        if ("notes" in body) {
+            if (body.notes === null) {
+                patch.notes = null;
+            } else if (typeof body.notes === "string") {
+                patch.notes = body.notes;
+            }
+        }
+
+        if ("status" in body) {
+            const status = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
+            if (status !== "ACTIVE" && status !== "COMPLETED") {
+                return NextResponse.json({ error: "status must be ACTIVE or COMPLETED" }, { status: 400 });
+            }
+            patch.status = status;
         }
 
         if (Object.keys(patch).length === 0) {

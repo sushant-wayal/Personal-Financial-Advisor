@@ -89,7 +89,7 @@ export function getEfStrategyRatios(
 export async function getEmergencyFundStatus(options?: {
     burnData?: Awaited<ReturnType<typeof calculateBurnRate>>;
     efBurnData?: EfBurnBreakdown;
-    goals?: Array<{ targetAmount: number; currentAmount: number; spentAmount?: number }>;
+    goals?: Array<{ targetAmount: number; currentAmount: number; spentAmount?: number; status?: string | null }>;
     profile?: any;
 }): Promise<EmergencyFundStatus> {
     const [profile, efBurnData, goals, activeSuggestion] = await Promise.all([
@@ -108,7 +108,7 @@ export async function getEmergencyFundStatus(options?: {
             : options?.burnData
                 ? Promise.resolve(null)
                 : calculateEmergencyFundBurnRate(),
-        options?.goals ?? prisma.goal.findMany({ select: { targetAmount: true, currentAmount: true, spentAmount: true } }),
+        options?.goals ?? prisma.goal.findMany({ where: { status: "ACTIVE" }, select: { targetAmount: true, currentAmount: true, spentAmount: true, status: true } }),
         prisma.investmentSuggestion.findFirst({
             where: { status: "ACTIVE" },
             select: {
@@ -179,7 +179,9 @@ export async function getEmergencyFundStatus(options?: {
     // Step 2: Surplus Spillover from Goals to EF
     // Calculate total capital still needed across all active goals (unfunded portion of resultantTarget only).
     // Goals where currentAmount >= resultantTarget (targetAmount - spentAmount) are fully funded and contribute 0.
-    const totalGoalsNeeded = goals.reduce((sum, g) => {
+    // Only active goals reserve balance; completed goals spill any unused funds back to EF.
+    const activeGoals = goals.filter((g) => !g.status || String(g.status).toUpperCase() === "ACTIVE");
+    const totalGoalsNeeded = activeGoals.reduce((sum, g) => {
         const resultantTarget = Math.max(0, g.targetAmount - Math.max(0, g.spentAmount ?? 0));
         return sum + Math.max(0, resultantTarget - Math.max(0, g.currentAmount));
     }, 0);

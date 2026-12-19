@@ -28,6 +28,7 @@ type GoalRecord = {
     id: string;
     title: string;
     status?: string | null;
+    completedAt?: string | Date | null;
     targetAmount: number;
     currentAmount: number;
     spentAmount?: number;
@@ -39,6 +40,22 @@ type GoalRecord = {
     notes?: string | null;
     createdAt?: string | Date | null;
 };
+
+const GOAL_SELECT = {
+    id: true,
+    title: true,
+    status: true,
+    completedAt: true,
+    targetAmount: true,
+    currentAmount: true,
+    spentAmount: true,
+    monthlyTarget: true,
+    priority: true,
+    currency: true,
+    targetDate: true,
+    notes: true,
+    createdAt: true,
+} as const;
 
 
 
@@ -215,21 +232,9 @@ export function analyzeGoalConflicts(goals: GoalRecord[], monthlyCapacity: numbe
 async function loadDerivedGoals(providedEfStatus?: Awaited<ReturnType<typeof getEmergencyFundStatus>>) {
     const [goals, signals] = await Promise.all([
         prisma.goal.findMany({
+            where: { status: "ACTIVE" },
             orderBy: { priority: "asc" },
-            select: {
-                id: true,
-                title: true,
-                status: true,
-                targetAmount: true,
-                currentAmount: true,
-                spentAmount: true,
-                monthlyTarget: true,
-                priority: true,
-                currency: true,
-                targetDate: true,
-                notes: true,
-                createdAt: true,
-            },
+            select: GOAL_SELECT,
         }),
         buildGoalProgressSignals(providedEfStatus),
     ]);
@@ -246,30 +251,46 @@ async function loadDerivedGoals(providedEfStatus?: Awaited<ReturnType<typeof get
     };
 }
 
+export async function listCompletedGoals(fallbackCurrency = "INR") {
+    const completed = await prisma.goal.findMany({
+        where: { status: "COMPLETED" },
+        orderBy: [{ completedAt: "desc" }, { updatedAt: "desc" }],
+        select: GOAL_SELECT,
+    });
+
+    const reconciledSpent = await reconcileGoalSpending(completed.map((g) => g.id));
+
+    return completed.map((g) => {
+        const currency = resolvedCurrency(g, fallbackCurrency);
+        const spentAmount = reconciledSpent.get(g.id) ?? g.spentAmount ?? 0;
+        const resultantTargetAmount = Math.max(0, Number((g.targetAmount - spentAmount).toFixed(2)));
+        return {
+            ...g,
+            currency,
+            spentAmount,
+            spentAmountLabel: formatCurrency(spentAmount, currency),
+            resultantTargetAmount,
+            resultantTargetAmountLabel: formatCurrency(resultantTargetAmount, currency),
+            targetAmountLabel: formatCurrency(g.targetAmount, currency),
+            currentAmountLabel: formatCurrency(g.currentAmount, currency),
+            progressPct: 100,
+        };
+    });
+}
+
 export async function listGoals() {
     const { goals, signals } = await loadDerivedGoals();
     return analyzeGoalConflicts(goals as GoalRecord[], signals.availableGoalCapacity, signals.currency).goals;
 }
 
 export async function getGoalOverview() {
-    const [rawGoals, aiMem] = await Promise.all([
+    const [rawGoals, completedRaw, aiMem] = await Promise.all([
         prisma.goal.findMany({
+            where: { status: "ACTIVE" },
             orderBy: { priority: "asc" },
-            select: {
-                id: true,
-                title: true,
-                status: true,
-                targetAmount: true,
-                currentAmount: true,
-                spentAmount: true,
-                monthlyTarget: true,
-                priority: true,
-                currency: true,
-                targetDate: true,
-                notes: true,
-                createdAt: true,
-            },
+            select: GOAL_SELECT,
         }),
+        listCompletedGoals(),
         prisma.aIMemory.findFirst({
             where: { key: "ai_goals_recommendation" },
             select: { value: true, updatedAt: true },
@@ -336,7 +357,13 @@ export async function getGoalOverview() {
         } catch {}
     }
 
-    return { ...overview, emergencyFund: efStatus, investmentSuggestion: investmentData?.suggestion ?? null, aiRecommendations };
+    return {
+        ...overview,
+        completedGoals: completedRaw,
+        emergencyFund: efStatus,
+        investmentSuggestion: investmentData?.suggestion ?? null,
+        aiRecommendations,
+    };
 }
 
 export async function createGoal(data: { title: string; targetAmount: number; targetDate?: string; priority?: number; notes?: string; initialAllocation?: number; currentAmount?: number }) {
@@ -351,11 +378,33 @@ export async function createGoal(data: { title: string; targetAmount: number; ta
     return prisma.goal.create({ data: createData });
 }
 
-export async function updateGoal(id: string, patch: Partial<{ title: string; targetAmount: number; currentAmount: number; monthlyTarget: number; targetDate: string; priority: number; notes: string }>) {
-    const data: any = { ...patch };
-    if (patch.targetDate) data.targetDate = new Date(patch.targetDate as string);
+export type GoalPatch = Partial<{
+    title: string;
+    targetAmount: number;
+    currentAmount: number;
+    monthlyTarget: number;
+    targetDate: string | null;
+    priority: number;
+    notes: string | null;
+    status: "ACTIVE" | "COMPLETED";
+}>;
+
+export async function updateGoal(id: string, patch: GoalPatch) {
+    const data: Record<string, unknown> = { ...patch };
+    if (patch.targetDate) {
+        data.targetDate = new Date(patch.targetDate);
+    } else if (patch.targetDate === null) {
+        data.targetDate = null;
+    }
     if ("currentAmount" in patch) {
         data.currentAmount = Math.max(0, Number(patch.currentAmount || 0));
+    }
+    if (patch.status === "COMPLETED") {
+        // Sync actual spend before closing so the completed summary matches linked transactions.
+        await reconcileGoalSpending([id]);
+        data.completedAt = new Date();
+    } else if (patch.status === "ACTIVE") {
+        data.completedAt = null;
     }
     delete data.currency;
     return prisma.goal.update({ where: { id }, data });

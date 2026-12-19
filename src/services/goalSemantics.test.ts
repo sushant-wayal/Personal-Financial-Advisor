@@ -24,12 +24,15 @@ const mockGoalData = vi.hoisted(() => ({
             eta: null,
         },
     ],
+    completedGoals: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("./goals", () => ({
     listGoals: vi.fn(async () => mockGoalData.goals),
+    listCompletedGoals: vi.fn(async () => mockGoalData.completedGoals),
     getGoalOverview: vi.fn(async () => ({
         goals: mockGoalData.goals,
+        completedGoals: mockGoalData.completedGoals,
         conflicts: [],
         monthlyCapacity: 25000,
         monthlyCapacityLabel: "₹25,000",
@@ -157,5 +160,76 @@ describe("Goal spentAmount vs remaining gap semantics", () => {
         // Goal has 50,000 spent against 50,000 target -> needs 0 -> entire balance spills to EF (up to 180k target)
         expect(ef.savedAmount).toBe(100000);
         expect(ef.availableBalance).toBe(0);
+    });
+
+    it("getEmergencyFundStatus ignores COMPLETED goals even when under budget", async () => {
+        const ef = await getEmergencyFundStatus({
+            profile: {
+                emergencyFundMonths: 6,
+                balance: 100000,
+                monthlyIncome: 80000,
+                monthlyExpenses: 30000,
+                efStrategy: "BALANCED",
+            },
+            burnData: { burnRate: 30000 } as any,
+            goals: [
+                {
+                    status: "COMPLETED",
+                    targetAmount: 50000,
+                    spentAmount: 30000,
+                    currentAmount: 0,
+                },
+            ],
+        });
+
+        // Under-budget completed goal must NOT reserve the remaining 20,000 -> all 100k spills to EF.
+        expect(ef.savedAmount).toBe(100000);
+        expect(ef.availableBalance).toBe(0);
+    });
+
+    it("queryGoals advisor tool returns completed goals when status=COMPLETED is requested", async () => {
+        mockGoalData.completedGoals = [
+            {
+                id: "goal-done",
+                title: "Goa Trip",
+                status: "COMPLETED",
+                completedAt: new Date("2026-12-19T00:00:00.000Z"),
+                targetAmount: 50000,
+                spentAmount: 42000,
+                resultantTargetAmount: 8000,
+                currentAmount: 0,
+                priority: 1,
+            },
+        ];
+
+        const res = await executeAdvisorTool("queryGoals", { status: "COMPLETED" });
+        const data = res.data as { goals: Array<Record<string, unknown>> };
+
+        expect(data.goals).toHaveLength(1);
+        expect(data.goals[0].id).toBe("goal-done");
+        expect(data.goals[0].status).toBe("COMPLETED");
+        expect(data.goals[0].isFunded).toBe(true);
+        mockGoalData.completedGoals = [];
+    });
+
+    it("buildFinancialContext keeps active goalSummary separate from completedGoals", async () => {
+        mockGoalData.completedGoals = [
+            {
+                id: "goal-done",
+                title: "Goa Trip",
+                status: "COMPLETED",
+                completedAt: new Date("2026-12-19T00:00:00.000Z"),
+                targetAmount: 50000,
+                spentAmount: 42000,
+                currency: "INR",
+                notes: "Wrapped up!",
+            },
+        ];
+
+        const ctx = await buildFinancialContext(12);
+        expect(ctx.goalSummary.totalGoals).toBe(1);
+        expect(ctx.completedGoals).toHaveLength(1);
+        expect(ctx.completedGoals[0].varianceAmount).toBe(8000);
+        mockGoalData.completedGoals = [];
     });
 });

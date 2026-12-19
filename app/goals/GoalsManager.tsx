@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { InvestmentCard } from "@/app/components/InvestmentCard";
 import { EmergencyFundData, Goal } from "@/src/types/goal";
 import { GoalCard } from "./components/GoalCard";
+import { CompleteGoalDialog } from "./components/CompleteGoalDialog";
 import { EmergencyFundWidget } from "./components/EmergencyFundWidget";
 import { GoalTimelineView } from "./components/GoalTimelineView";
 import { CreateGoalDialog, GoalFormData } from "./components/CreateGoalDialog";
@@ -43,7 +44,9 @@ export default function GoalsManager() {
     const isPageLoading = isLoadingGoals || isLoadingOverview;
 
     const [createGoalOpen, setCreateGoalOpen] = useState(false);
+    const [goalToComplete, setGoalToComplete] = useState<Goal | null>(null);
     const [form, setForm] = useState<GoalFormData>({ title: "", targetAmount: "", targetDate: "", priority: "3", notes: "" });
+    const completedGoals: Goal[] = goalOverview?.completedGoals ?? [];
 
     const createMutation = useMutation({
         mutationFn: async () => {
@@ -81,8 +84,11 @@ export default function GoalsManager() {
             return res.json();
         },
         onSuccess: () => {
+            setGoalToComplete(null);
             queryClient.invalidateQueries({ queryKey: ["goals"] });
             queryClient.invalidateQueries({ queryKey: ["goalOverview"] });
+            queryClient.invalidateQueries({ queryKey: ["emergencyFund"] });
+            queryClient.invalidateQueries({ queryKey: ["investmentSuggestion"] });
         },
     });
 
@@ -93,8 +99,11 @@ export default function GoalsManager() {
             return res.json();
         },
         onSuccess: () => {
+            setGoalToComplete(null);
             queryClient.invalidateQueries({ queryKey: ["goals"] });
             queryClient.invalidateQueries({ queryKey: ["goalOverview"] });
+            queryClient.invalidateQueries({ queryKey: ["emergencyFund"] });
+            queryClient.invalidateQueries({ queryKey: ["investmentSuggestion"] });
         },
     });
 
@@ -179,9 +188,25 @@ export default function GoalsManager() {
                 isPending={createMutation.isPending}
             />
 
+            <CompleteGoalDialog
+                key={goalToComplete?.id ?? "complete-goal-none"}
+                goal={goalToComplete}
+                isOpen={Boolean(goalToComplete)}
+                onOpenChange={(open) => {
+                    if (!open) setGoalToComplete(null);
+                }}
+                onConfirm={(id, notes) => {
+                    updateMutation.mutate({
+                        id,
+                        patch: { status: "COMPLETED", ...(notes !== undefined ? { notes } : {}) },
+                    });
+                }}
+                isPending={updateMutation.isPending}
+            />
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {goals.length === 0 && (
-                    <div className="text-sm text-slate-500">No goals yet. Create one above to get started.</div>
+                    <div className="text-sm text-slate-500">No active goals. Create one above to get started.</div>
                 )}
                 {goals.map((goal) => (
                     <GoalCard
@@ -189,11 +214,33 @@ export default function GoalsManager() {
                         goal={goal}
                         onUpdate={(id, patch) => updateMutation.mutate({ id, patch })}
                         onDelete={(id) => deleteMutation.mutate(id)}
+                        onRequestComplete={(g) => setGoalToComplete(g)}
                         isUpdating={updateMutation.isPending}
                         isDeleting={deleteMutation.isPending}
                     />
                 ))}
             </div>
+
+            {completedGoals.length > 0 && (
+                <details className="rounded-2xl border border-white/10 bg-slate-950/35 p-5">
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-200">
+                        Completed Goals ({completedGoals.length})
+                    </summary>
+                    <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                        {completedGoals.map((goal) => (
+                            <GoalCard
+                                key={goal.id}
+                                goal={goal}
+                                onUpdate={(id, patch) => updateMutation.mutate({ id, patch })}
+                                onDelete={(id) => deleteMutation.mutate(id)}
+                                onReopen={(g) => updateMutation.mutate({ id: g.id, patch: { status: "ACTIVE" } })}
+                                isUpdating={updateMutation.isPending}
+                                isDeleting={deleteMutation.isPending}
+                            />
+                        ))}
+                    </div>
+                </details>
+            )}
         </div>
     );
 }

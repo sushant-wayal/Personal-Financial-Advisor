@@ -79,6 +79,10 @@ export function EditTransactionDialog({
     }, [isOpen]);
 
     const isEligible = isEligibleGoalTransaction(editFormData.transactionType);
+    const linkedGoal = editingTransaction?.goal;
+    const selectableGoals = linkedGoal && !goalOptions.some((g) => g.id === linkedGoal.id)
+        ? [...goalOptions, { id: linkedGoal.id, title: `${linkedGoal.title} (Completed)` }]
+        : goalOptions;
 
     const handleTypeChange = (value: string | null) => {
         const val = value || "DEBIT";
@@ -229,7 +233,7 @@ export function EditTransactionDialog({
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="none">None (No goal tagged)</SelectItem>
-                                    {goalOptions.map((g) => (
+                                    {selectableGoals.map((g) => (
                                         <SelectItem key={g.id} value={g.id}>{g.title}</SelectItem>
                                     ))}
                                 </SelectContent>

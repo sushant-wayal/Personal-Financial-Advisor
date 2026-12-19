@@ -26,6 +26,8 @@ export type GoalMilestone = {
 export type Goal = {
     id: string;
     title: string;
+    status?: "ACTIVE" | "COMPLETED" | string | null;
+    completedAt?: string | null;
     targetAmount: number;
     currentAmount: number;
     spentAmount?: number;

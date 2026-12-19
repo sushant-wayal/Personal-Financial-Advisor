@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Receipt } from "lucide-react";
+import { CheckCircle2, Receipt, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input as BaseInput } from "@/components/ui/input";
@@ -51,54 +51,102 @@ type GoalCardProps = {
     goal: Goal;
     onUpdate: (id: string, patch: Partial<Goal>) => void;
     onDelete: (id: string) => void;
+    onRequestComplete?: (goal: Goal) => void;
+    onReopen?: (goal: Goal) => void;
     isUpdating: boolean;
     isDeleting: boolean;
 };
 
-export function GoalCard({ goal, onUpdate, onDelete, isUpdating, isDeleting }: GoalCardProps) {
+export function GoalCard({ goal, onUpdate, onDelete, onRequestComplete, onReopen, isUpdating, isDeleting }: GoalCardProps) {
     const router = useRouter();
     const [edit, setEdit] = useState<Partial<Goal>>({});
+    const isCompleted = String(goal.status || "ACTIVE").toUpperCase() === "COMPLETED";
+    const currency = goal.currency || "INR";
+    const spent = Math.max(0, goal.spentAmount || 0);
+    const variance = goal.targetAmount - spent;
 
     const progress = typeof goal.progressPct === "number"
         ? goal.progressPct
-        : getDisplayProgress(goal.currentAmount || 0, goal.targetAmount || 0, goal.spentAmount || 0);
+        : getDisplayProgress(goal.currentAmount || 0, goal.targetAmount || 0, spent);
     const clamped = Math.min(progress, 100);
     const patch = buildPatch(edit);
     const hasChanges = Object.keys(patch).length > 0;
+    const readyToComplete = !isCompleted && progress >= 100;
 
     return (
-        <Card className="overflow-hidden border-white/10 bg-slate-950/55 px-4 py-4 sm:px-6 sm:py-6 shadow-lg shadow-black/10 backdrop-blur">
+        <Card className={`overflow-hidden border-white/10 ${isCompleted ? "bg-slate-950/35" : "bg-slate-950/55"} px-4 py-4 sm:px-6 sm:py-6 shadow-lg shadow-black/10 backdrop-blur`}>
             <details className="group">
                 <summary className="flex cursor-pointer list-none flex-col gap-4">
                     <div className="flex items-start justify-between gap-4">
                         <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-semibold text-slate-100 text-base">{goal.title}</span>
-                                {(goal.spentAmount ?? 0) > 0 && (
+                                {isCompleted && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300 border border-emerald-500/30">
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        Completed{goal.completedAt ? ` • ${new Date(goal.completedAt).toLocaleDateString()}` : ""}
+                                    </span>
+                                )}
+                                {readyToComplete && (
+                                    <span className="inline-flex items-center rounded-full bg-cyan-500/15 px-2 py-0.5 text-xs font-medium text-cyan-300 border border-cyan-500/30">
+                                        Ready to complete?
+                                    </span>
+                                )}
+                                {!isCompleted && spent > 0 && (
                                     <span className="inline-flex items-center rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400 border border-amber-500/20">
-                                        Spent: {formatCurrency(goal.spentAmount || 0, goal.currency || "INR")}
+                                        Spent: {formatCurrency(spent, currency)}
+                                    </span>
+                                )}
+                                {isCompleted && (
+                                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${variance >= 0 ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : "bg-rose-500/10 text-rose-400 border-rose-500/20"}`}>
+                                        {variance >= 0 ? `${formatCurrency(variance, currency)} under budget` : `${formatCurrency(Math.abs(variance), currency)} over budget`}
                                     </span>
                                 )}
                             </div>
                             <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                <span>Target: <strong className="text-slate-200">{formatCurrency(goal.targetAmount, goal.currency || "INR")}</strong></span>
-                                {(goal.spentAmount ?? 0) > 0 && (
-                                    <span>Remaining Target: <strong className="text-emerald-400">{goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - (goal.spentAmount || 0)), goal.currency || "INR")}</strong></span>
+                                <span>Target: <strong className="text-slate-200">{formatCurrency(goal.targetAmount, currency)}</strong></span>
+                                {!isCompleted && spent > 0 && (
+                                    <span>Remaining Target: <strong className="text-emerald-400">{goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - spent), currency)}</strong></span>
                                 )}
-                                <span>Current: <strong className="text-slate-200">{formatCurrency(goal.currentAmount, goal.currency || "INR")}</strong></span>
-                                <span>Spent: <strong className="text-amber-300">{formatCurrency(goal.spentAmount || 0, goal.currency || "INR")}</strong></span>
+                                {!isCompleted && (
+                                    <span>Current: <strong className="text-slate-200">{formatCurrency(goal.currentAmount, currency)}</strong></span>
+                                )}
+                                <span>{isCompleted ? "Actual Spent:" : "Spent:"} <strong className="text-amber-300">{formatCurrency(spent, currency)}</strong></span>
                             </div>
-                            <div className="mt-2 text-xs space-y-1">
-                                <div><span className="text-slate-400">Required / month: </span><span className="font-semibold">{goal.requiredMonthlyLabel ?? formatCurrency(goal.recommendedMonthly || 0, goal.currency || "INR")}</span></div>
-                                <div><span className="text-slate-400">ETA: </span><span className="font-semibold">{goal.eta?.eta ? new Date(goal.eta.eta).toLocaleDateString() : "—"}</span></div>
-                            </div>
+                            {!isCompleted && (
+                                <div className="mt-2 text-xs space-y-1">
+                                    <div><span className="text-slate-400">Required / month: </span><span className="font-semibold">{goal.requiredMonthlyLabel ?? formatCurrency(goal.recommendedMonthly || 0, currency)}</span></div>
+                                    <div><span className="text-slate-400">ETA: </span><span className="font-semibold">{goal.eta?.eta ? new Date(goal.eta.eta).toLocaleDateString() : "—"}</span></div>
+                                </div>
+                            )}
+                            {isCompleted && goal.notes && (
+                                <div className="mt-2 text-xs text-slate-400 line-clamp-2">{goal.notes}</div>
+                            )}
                         </div>
                         <div className="text-right flex-shrink-0 flex flex-col items-end gap-2">
-                            <div>
-                                <div className="text-xs text-slate-400">Health</div>
-                                <div className="text-lg font-semibold text-white">{goal.health ?? "—"}</div>
-                                <div className="text-xs text-slate-400">Confidence: {goal.confidenceScore ?? 0}%</div>
-                            </div>
+                            {!isCompleted && (
+                                <div>
+                                    <div className="text-xs text-slate-400">Health</div>
+                                    <div className="text-lg font-semibold text-white">{goal.health ?? "—"}</div>
+                                    <div className="text-xs text-slate-400">Confidence: {goal.confidenceScore ?? 0}%</div>
+                                </div>
+                            )}
+                            {!isCompleted && onRequestComplete && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="xs"
+                                    onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        onRequestComplete(goal);
+                                    }}
+                                    className="rounded-lg text-xs gap-1 border-emerald-400/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                                >
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    Complete Goal
+                                </Button>
+                            )}
                             <Button
                                 type="button"
                                 variant="outline"
@@ -120,7 +168,7 @@ export function GoalCard({ goal, onUpdate, onDelete, isUpdating, isDeleting }: G
                             <div className="h-2 rounded-full bg-emerald-400" style={{ width: `${clamped}%` }} />
                         </div>
                         <div className="mt-2 text-xs text-slate-500 transition group-open:text-slate-300">
-                            Click to view details & milestones
+                            {isCompleted ? "Click to manage completed goal" : "Click to view details & milestones"}
                         </div>
                     </div>
                 </summary>
@@ -161,6 +209,29 @@ export function GoalCard({ goal, onUpdate, onDelete, isUpdating, isDeleting }: G
                     </div>
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
+                    {!isCompleted && onRequestComplete && (
+                        <Button
+                            size="sm"
+                            onClick={() => onRequestComplete(goal)}
+                            disabled={isUpdating}
+                            className="rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                        >
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                            Complete Goal
+                        </Button>
+                    )}
+                    {isCompleted && onReopen && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onReopen(goal)}
+                            disabled={isUpdating}
+                            className="rounded-lg border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10"
+                        >
+                            <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                            Reopen Goal
+                        </Button>
+                    )}
                     <Button
                         variant="secondary"
                         size="sm"

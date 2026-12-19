@@ -1,12 +1,18 @@
 import { NextResponse } from "next/server";
-import { listGoals, createGoal } from "../../../src/services/goals";
+import { listGoals, listCompletedGoals, createGoal } from "../../../src/services/goals";
 
 function asFiniteNumber(value: unknown) {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+    const { searchParams } = new URL(req.url);
+    const status = searchParams.get("status")?.trim().toUpperCase();
+    if (status === "COMPLETED") {
+        const goals = await listCompletedGoals();
+        return NextResponse.json({ ok: true, goals });
+    }
     const goals = await listGoals();
     return NextResponse.json({ ok: true, goals });
 }

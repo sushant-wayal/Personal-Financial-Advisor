@@ -6,7 +6,7 @@
 
 import { prisma } from "../../../lib/prisma";
 import { getEnrichedBudgets } from "../../budgets";
-import { listGoals } from "../../goals";
+import { listGoals, listCompletedGoals } from "../../goals";
 import { getOrGenerateInvestmentSuggestion } from "../../investmentEngine";
 import { clamp, resolveDateBounds, resolveTypeFilter } from "./advisorToolHelpers";
 import type { ToolCallRequest, ToolCallResult, ToolName } from "./advisorToolTypes";
@@ -103,12 +103,16 @@ export async function executeAdvisorTool(
                 break;
             }
             case "queryGoals": {
-                const derivedGoals = await listGoals();
                 const statusFilter = typeof args.status === "string" ? args.status.trim().toUpperCase() : "";
                 const priorityFilter = typeof args.priority === "number" && Number.isFinite(args.priority) ? args.priority : null;
                 const limit = args.limit !== undefined ? clamp(args.limit, 1, 100, 50) : undefined;
 
-                let goals = derivedGoals.map((g) => {
+                const [derivedActive, completedRows] = await Promise.all([
+                    statusFilter === "COMPLETED" ? Promise.resolve([]) : listGoals(),
+                    statusFilter === "ACTIVE" ? Promise.resolve([]) : listCompletedGoals(),
+                ]);
+
+                let goals = [...derivedActive, ...completedRows].map((g) => {
                     const spentAmount = Math.max(0, Number(g.spentAmount || 0));
                     const resultantTargetAmount = Math.max(0, Number(g.resultantTargetAmount ?? (g.targetAmount - spentAmount)));
                     const remainingShortfall = Math.max(0, Number((resultantTargetAmount - (g.currentAmount || 0)).toFixed(2)));
@@ -117,7 +121,9 @@ export async function executeAdvisorTool(
                         spentAmount,
                         resultantTargetAmount,
                         remainingShortfall,
-                        isFunded: resultantTargetAmount <= 0 || (g.currentAmount || 0) >= resultantTargetAmount,
+                        isFunded: String(g.status || "ACTIVE").toUpperCase() === "COMPLETED"
+                            || resultantTargetAmount <= 0
+                            || (g.currentAmount || 0) >= resultantTargetAmount,
                     };
                 });
 

@@ -1669,7 +1669,12 @@ export default function TransactionsScreen() {
                 value={
                   !isEligibleGoalType(addType)
                     ? "Disabled (expenses only)"
-                    : (options.goals?.find((g) => g.id === addGoalId)?.title || "None (No goal tagged)")
+                    : (
+                      options.goals?.find((g) => g.id === addGoalId)?.title
+                      || (editingTransaction?.goal?.id === addGoalId && editingTransaction.goal.title
+                        ? `${editingTransaction.goal.title} (Completed)`
+                        : "None (No goal tagged)")
+                    )
                 }
                 muted={!isEligibleGoalType(addType) || !addGoalId}
                 onPress={() => {
@@ -1878,7 +1883,11 @@ export default function TransactionsScreen() {
                   setAddPicker(null);
                 }}
               />
-              {(options.goals ?? []).map((goal) => (
+              {(
+                editingTransaction?.goal?.id && editingTransaction.goal.title && !(options.goals ?? []).some((g) => g.id === editingTransaction.goal?.id)
+                  ? [...(options.goals ?? []), { id: editingTransaction.goal.id, title: `${editingTransaction.goal.title} (Completed)` }]
+                  : (options.goals ?? [])
+              ).map((goal) => (
                 <AddGoalOption
                   key={goal.id}
                   label={goal.title}

@@ -45,6 +45,7 @@ type GoalConflict = {
 
 type Overview = {
   goals: Goal[];
+  completedGoals?: Goal[];
   conflicts: GoalConflict[];
   monthlyCapacity: number;
   monthlyCapacityLabel?: string;
@@ -79,6 +80,7 @@ async function fetchGoalsOverview(force = false): Promise<Overview> {
       const payload = await res.json();
       return {
         goals: payload.goals ?? [],
+        completedGoals: payload.completedGoals ?? [],
         conflicts: payload.conflicts ?? [],
         monthlyCapacity: payload.monthlyCapacity ?? 0,
         monthlyCapacityLabel: payload.monthlyCapacityLabel,
@@ -155,6 +157,20 @@ async function updateGoal(id: string, input: GoalFormState) {
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw new Error(payload?.error || "Failed to update goal");
+  return payload.goal as Goal;
+}
+
+async function updateGoalStatus(id: string, status: "ACTIVE" | "COMPLETED", notes?: string) {
+  const res = await fetch(apiUrl(`/api/goals/${id}`), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      status,
+      ...(notes !== undefined ? { notes } : {}),
+    }),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.error || "Failed to update goal status");
   return payload.goal as Goal;
 }
 
@@ -304,13 +320,22 @@ export default function GoalsScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [completeTarget, setCompleteTarget] = useState<Goal | null>(null);
+  const [completeNotes, setCompleteNotes] = useState("");
+  const [completing, setCompleting] = useState(false);
   const [advisorPayload, setAdvisorPayload] = useState<AdvisorPayload | null>(null);
   const [advisorRefreshing, setAdvisorRefreshing] = useState(false);
   const [advisorLastRun, setAdvisorLastRun] = useState<string | null>(null);
   const [advisorError, setAdvisorError] = useState<string | null>(null);
 
   const goals = useMemo(() => overview?.goals ?? [], [overview?.goals]);
-  const selectedGoal = goals.find((goal) => goal.id === selectedGoalId) ?? goals[0] ?? null;
+  const completedGoals = useMemo(() => overview?.completedGoals ?? [], [overview?.completedGoals]);
+  const selectedGoal =
+    goals.find((goal) => goal.id === selectedGoalId)
+    ?? completedGoals.find((goal) => goal.id === selectedGoalId)
+    ?? goals[0]
+    ?? completedGoals[0]
+    ?? null;
 
   const totals = useMemo(() => {
     let currentSaved = goals.reduce((sum, goal) => sum + Number(goal.currentAmount ?? 0), 0);
@@ -378,6 +403,10 @@ export default function GoalsScreen() {
 
   useEffect(() => {
     const onBackPress = () => {
+      if (completeTarget) {
+        setCompleteTarget(null);
+        return true;
+      }
       if (sheetVisible) {
         setSheetVisible(false);
         return true;
@@ -395,7 +424,7 @@ export default function GoalsScreen() {
 
     const sub = BackHandler.addEventListener("hardwareBackPress", onBackPress);
     return () => sub.remove();
-  }, [view, sheetVisible]);
+  }, [view, sheetVisible, completeTarget]);
 
   async function refresh() {
     setRefreshing(true);
@@ -487,6 +516,40 @@ export default function GoalsScreen() {
     }
   }
 
+  function openCompleteModal(goal: Goal) {
+    setCompleteTarget(goal);
+    setCompleteNotes(goal.notes ?? "");
+  }
+
+  async function confirmCompleteGoal() {
+    if (!completeTarget) return;
+    setCompleting(true);
+    try {
+      await updateGoalStatus(completeTarget.id, "COMPLETED", completeNotes.trim() || undefined);
+      setCompleteTarget(null);
+      setView("all");
+      clearClientCache();
+      await load(true);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCompleting(false);
+    }
+  }
+
+  async function handleReopenGoal(goal: Goal) {
+    setCompleting(true);
+    try {
+      await updateGoalStatus(goal.id, "ACTIVE");
+      clearClientCache();
+      await load(true);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCompleting(false);
+    }
+  }
+
   async function refreshAdvisorRecommendations() {
     setAdvisorRefreshing(true);
     setAdvisorError(null);
@@ -516,10 +579,28 @@ export default function GoalsScreen() {
       );
     }
     if (view === "all") {
-      return <AllGoalsView goals={goals} onBack={() => setView("dashboard")} onAdd={openCreateSheet} onSelect={(goal) => { setSelectedGoalId(goal.id); setView("detail"); }} />;
+      return (
+        <AllGoalsView
+          goals={goals}
+          completedGoals={completedGoals}
+          onBack={() => setView("dashboard")}
+          onAdd={openCreateSheet}
+          onSelect={(goal) => { setSelectedGoalId(goal.id); setView("detail"); }}
+        />
+      );
     }
     if (view === "detail" && selectedGoal) {
-      return <GoalDetailView goal={selectedGoal} onBack={() => setView("all")} onEdit={() => openEditSheet(selectedGoal)} onViewTransactions={() => router.push({ pathname: "/transactions", params: { goalId: selectedGoal.id, dateRange: "all" } })} />;
+      return (
+        <GoalDetailView
+          goal={selectedGoal}
+          onBack={() => setView("all")}
+          onEdit={() => openEditSheet(selectedGoal)}
+          onComplete={() => openCompleteModal(selectedGoal)}
+          onReopen={() => void handleReopenGoal(selectedGoal)}
+          completing={completing}
+          onViewTransactions={() => router.push({ pathname: "/transactions", params: { goalId: selectedGoal.id, dateRange: "all" } })}
+        />
+      );
     }
     return (
       <DashboardView
@@ -566,6 +647,14 @@ export default function GoalsScreen() {
         onClose={() => setSheetVisible(false)}
         onSave={() => void saveGoal()}
         onDelete={() => void removeGoal()}
+      />
+      <CompleteGoalModal
+        goal={completeTarget}
+        notes={completeNotes}
+        onChangeNotes={setCompleteNotes}
+        saving={completing}
+        onClose={() => setCompleteTarget(null)}
+        onConfirm={() => void confirmCompleteGoal()}
       />
     </SafeAreaView>
   );
@@ -799,8 +888,21 @@ function CarouselDots({ scrollX, count, itemWidth }: { scrollX: Animated.Value; 
   );
 }
 
-function AllGoalsView({ goals, onBack, onAdd, onSelect }: { goals: Goal[]; onBack: () => void; onAdd: () => void; onSelect: (goal: Goal) => void }) {
+function AllGoalsView({
+  goals,
+  completedGoals,
+  onBack,
+  onAdd,
+  onSelect,
+}: {
+  goals: Goal[];
+  completedGoals: Goal[];
+  onBack: () => void;
+  onAdd: () => void;
+  onSelect: (goal: Goal) => void;
+}) {
   const router = useRouter();
+  const [showCompleted, setShowCompleted] = useState(false);
   return (
     <View style={styles.allCanvas}>
       <Pressable style={styles.backLink} onPress={onBack}>
@@ -820,11 +922,34 @@ function AllGoalsView({ goals, onBack, onAdd, onSelect }: { goals: Goal[]; onBac
         {goals.map((goal) => <GoalCard key={goal.id} goal={goal} onPress={() => onSelect(goal)} onViewTransactions={() => router.push({ pathname: "/transactions", params: { goalId: goal.id, dateRange: "all" } })} />)}
         {!goals.length ? (
           <View style={styles.emptyGoals}>
-            <Text style={styles.emptyTitle}>No goals yet</Text>
+            <Text style={styles.emptyTitle}>No active goals</Text>
             <Text style={styles.sectionSubtext}>Create your first financial goal to start tracking progress.</Text>
             <Pressable style={styles.fullPrimaryButton} onPress={onAdd}>
               <Text style={styles.fullPrimaryButtonText}>Create Goal</Text>
             </Pressable>
+          </View>
+        ) : null}
+        {completedGoals.length > 0 ? (
+          <View style={styles.completedSection}>
+            <Pressable style={styles.completedToggle} onPress={() => setShowCompleted((prev) => !prev)}>
+              <View style={styles.completedToggleLeft}>
+                <MaterialIcons name="check-circle" size={18} color="#7dffa2" />
+                <Text style={styles.completedToggleText}>Completed Goals ({completedGoals.length})</Text>
+              </View>
+              <MaterialIcons name={showCompleted ? "expand-less" : "expand-more"} size={22} color="#c4c7c8" />
+            </Pressable>
+            {showCompleted ? (
+              <View style={styles.completedList}>
+                {completedGoals.map((goal) => (
+                  <GoalCard
+                    key={goal.id}
+                    goal={goal}
+                    onPress={() => onSelect(goal)}
+                    onViewTransactions={() => router.push({ pathname: "/transactions", params: { goalId: goal.id, dateRange: "all" } })}
+                  />
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -832,7 +957,27 @@ function AllGoalsView({ goals, onBack, onAdd, onSelect }: { goals: Goal[]; onBac
   );
 }
 
-function GoalDetailView({ goal, onBack, onEdit, onViewTransactions }: { goal: Goal; onBack: () => void; onEdit: () => void; onViewTransactions: () => void }) {
+function GoalDetailView({
+  goal,
+  onBack,
+  onEdit,
+  onComplete,
+  onReopen,
+  completing,
+  onViewTransactions,
+}: {
+  goal: Goal;
+  onBack: () => void;
+  onEdit: () => void;
+  onComplete: () => void;
+  onReopen: () => void;
+  completing: boolean;
+  onViewTransactions: () => void;
+}) {
+  const isCompleted = String(goal.status || "ACTIVE").toUpperCase() === "COMPLETED";
+  const spent = Math.max(0, goal.spentAmount || 0);
+  const variance = goal.targetAmount - spent;
+  const readyToComplete = !isCompleted && progressOf(goal) >= 100;
   const milestones = goal.milestones?.length ? goal.milestones : [25, 50, 75, 100].map((pct) => ({
     label: `${pct}% milestone`,
     thresholdPct: pct,
@@ -854,27 +999,55 @@ function GoalDetailView({ goal, onBack, onEdit, onViewTransactions }: { goal: Go
           <View style={styles.detailCardHeader}>
             <View style={styles.detailTitleBlock}>
               <Text style={styles.detailGoalTitle}>{goal.title}</Text>
+              {isCompleted ? (
+                <View style={styles.completedBadge}>
+                  <MaterialIcons name="check-circle" size={14} color="#7dffa2" />
+                  <Text style={styles.completedBadgeText}>
+                    Completed{goal.completedAt ? ` • ${formatDate(goal.completedAt)}` : ""}
+                  </Text>
+                </View>
+              ) : readyToComplete ? (
+                <View style={styles.readyBadge}>
+                  <Text style={styles.readyBadgeText}>Ready to complete?</Text>
+                </View>
+              ) : null}
               <Text style={styles.detailMetaLine}>Target: <Text style={styles.detailMetaStrong}>{goal.targetAmountLabel ?? formatCurrency(goal.targetAmount)}</Text></Text>
-              {(goal.spentAmount ?? 0) > 0 && (
-                <Text style={styles.detailMetaLine}>Remaining: <Text style={styles.detailMetaStrong}>{goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - (goal.spentAmount || 0)))}</Text></Text>
+              {!isCompleted && spent > 0 && (
+                <Text style={styles.detailMetaLine}>Remaining: <Text style={styles.detailMetaStrong}>{goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - spent))}</Text></Text>
               )}
-              <Text style={styles.detailMetaLine}>Current: <Text style={styles.detailMetaStrong}>{goal.currentAmountLabel ?? formatCurrency(goal.currentAmount)}</Text></Text>
-              <Text style={styles.detailMetaLine}>Spent: <Text style={styles.detailMetaSpent}>{goal.spentAmountLabel ?? formatCurrency(goal.spentAmount || 0)}</Text></Text>
+              {!isCompleted && (
+                <Text style={styles.detailMetaLine}>Current: <Text style={styles.detailMetaStrong}>{goal.currentAmountLabel ?? formatCurrency(goal.currentAmount)}</Text></Text>
+              )}
+              <Text style={styles.detailMetaLine}>{isCompleted ? "Actual Spent: " : "Spent: "}<Text style={styles.detailMetaSpent}>{goal.spentAmountLabel ?? formatCurrency(spent)}</Text></Text>
+              {isCompleted && (
+                <Text style={styles.detailMetaLine}>
+                  {variance >= 0 ? "Under Budget: " : "Over Budget: "}
+                  <Text style={[styles.detailMetaStrong, { color: variance >= 0 ? "#7dffa2" : "#ffb4ab" }]}>
+                    {formatCurrency(Math.abs(variance), goal.currency ?? undefined)}
+                  </Text>
+                </Text>
+              )}
             </View>
-            <View style={styles.detailHealthBlock}>
-              <Text style={styles.healthLabel}>Health</Text>
-              <Text style={[styles.healthValue, toneStyle(goal).text]} numberOfLines={1}>
-                {healthLabel(goal)}
-              </Text>
-              <Text style={styles.confidenceText}>Confidence: {Math.round(goal.confidenceScore ?? progressOf(goal))}%</Text>
+            {!isCompleted ? (
+              <View style={styles.detailHealthBlock}>
+                <Text style={styles.healthLabel}>Health</Text>
+                <Text style={[styles.healthValue, toneStyle(goal).text]} numberOfLines={1}>
+                  {healthLabel(goal)}
+                </Text>
+                <Text style={styles.confidenceText}>Confidence: {Math.round(goal.confidenceScore ?? progressOf(goal))}%</Text>
+              </View>
+            ) : null}
+          </View>
+          {!isCompleted ? (
+            <View style={styles.detailMetaRow}>
+              <Text style={styles.detailMetaSmall}>Required / month: <Text style={styles.detailMetaStrong}>{goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)}</Text></Text>
+              <Text style={styles.detailMetaSmall}>ETA: <Text style={styles.detailMetaStrong}>{etaLabel(goal)}</Text></Text>
             </View>
-          </View>
-          <View style={styles.detailMetaRow}>
-            <Text style={styles.detailMetaSmall}>Required / month: <Text style={styles.detailMetaStrong}>{goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)}</Text></Text>
-            <Text style={styles.detailMetaSmall}>ETA: <Text style={styles.detailMetaStrong}>{etaLabel(goal)}</Text></Text>
-          </View>
+          ) : goal.notes ? (
+            <Text style={styles.detailMetaSmall}>{goal.notes}</Text>
+          ) : null}
           <View style={styles.detailProgressTrack}>
-            <View style={[styles.detailProgressFill, toneStyle(goal).fill, { width: `${progressOf(goal)}%` }]} />
+            <View style={[styles.detailProgressFill, isCompleted ? styles.toneAheadFill : toneStyle(goal).fill, { width: `${isCompleted ? 100 : progressOf(goal)}%` }]} />
           </View>
           <View style={styles.detailActionRow}>
             <Pressable style={styles.editGoalButton} onPress={onEdit}>
@@ -886,75 +1059,113 @@ function GoalDetailView({ goal, onBack, onEdit, onViewTransactions }: { goal: Go
               <Text style={styles.viewTransactionsButtonText}>TRANSACTIONS</Text>
             </Pressable>
           </View>
+          {!isCompleted ? (
+            <Pressable style={styles.completeGoalButton} onPress={onComplete} disabled={completing}>
+              <MaterialIcons name="check-circle" size={18} color="#0b1510" />
+              <Text style={styles.completeGoalButtonText}>COMPLETE GOAL</Text>
+            </Pressable>
+          ) : (
+            <Pressable style={styles.reopenGoalButton} onPress={onReopen} disabled={completing}>
+              <MaterialIcons name="replay" size={18} color="#b0c6ff" />
+              <Text style={styles.reopenGoalButtonText}>{completing ? "REOPENING..." : "REOPEN GOAL"}</Text>
+            </Pressable>
+          )}
         </View>
 
-        <View style={styles.detailSection}>
-          <Text style={styles.sectionTitle}>Milestones</Text>
-          <Text style={styles.sectionSubtext}>Derived progress checkpoints for this goal</Text>
-          <Text style={styles.recommendedLine}>Recommended monthly: {goal.recommendedMonthlyContributionLabel ?? goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)}</Text>
-          <View style={styles.milestoneGrid}>
-            {milestones.map((milestone) => (
-              <View key={milestone.thresholdPct} style={[styles.milestoneCard, milestone.achieved ? styles.milestoneCardDone : null]}>
-                <View style={milestone.achieved ? styles.milestoneAccent : null} />
-                <Text style={[styles.milestoneLabel, milestone.achieved ? styles.milestoneLabelDone : null]}>{milestone.label}</Text>
-                <Text style={styles.milestoneAmount}>{milestone.amountLabel}</Text>
-                <Text style={styles.milestoneStatus}>{milestone.achieved ? "Achieved" : "Pending"}</Text>
+        {!isCompleted ? (
+          <>
+            <View style={styles.detailSection}>
+              <Text style={styles.sectionTitle}>Milestones</Text>
+              <Text style={styles.sectionSubtext}>Derived progress checkpoints for this goal</Text>
+              <Text style={styles.recommendedLine}>Recommended monthly: {goal.recommendedMonthlyContributionLabel ?? goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)}</Text>
+              <View style={styles.milestoneGrid}>
+                {milestones.map((milestone) => (
+                  <View key={milestone.thresholdPct} style={[styles.milestoneCard, milestone.achieved ? styles.milestoneCardDone : null]}>
+                    <View style={milestone.achieved ? styles.milestoneAccent : null} />
+                    <Text style={[styles.milestoneLabel, milestone.achieved ? styles.milestoneLabelDone : null]}>{milestone.label}</Text>
+                    <Text style={styles.milestoneAmount}>{milestone.amountLabel}</Text>
+                    <Text style={styles.milestoneStatus}>{milestone.achieved ? "Achieved" : "Pending"}</Text>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-          <View style={styles.nextMilestoneBox}>
-            <Text style={styles.sectionSubtext}>
-              Next milestone: {goal.nextMilestone ? `${goal.nextMilestone.label} at ${goal.nextMilestone.amountLabel}` : "Goal completed"}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.recommendationCard}>
-          <View style={styles.recommendationHeader}>
-            <MaterialIcons name="auto-awesome" size={22} color="#b0c6ff" />
-            <Text style={styles.recommendationTitle}>Recommendations</Text>
-          </View>
-
-          {(goal.recommendations?.length
-            ? goal.recommendations
-            : ["You are on pace — consider allocating surplus to accelerate this goal."]
-          ).map((item, index) => (
-            <View key={`${item}-${index}`} style={styles.recommendationRow}>
-              <View style={styles.recommendationDot} />
-              <Text style={styles.recommendationText}>{item}</Text>
+              <View style={styles.nextMilestoneBox}>
+                <Text style={styles.sectionSubtext}>
+                  Next milestone: {goal.nextMilestone ? `${goal.nextMilestone.label} at ${goal.nextMilestone.amountLabel}` : "Goal completed"}
+                </Text>
+              </View>
             </View>
-          ))}
-        </View>
+
+            <View style={styles.recommendationCard}>
+              <View style={styles.recommendationHeader}>
+                <MaterialIcons name="auto-awesome" size={22} color="#b0c6ff" />
+                <Text style={styles.recommendationTitle}>Recommendations</Text>
+              </View>
+
+              {(goal.recommendations?.length
+                ? goal.recommendations
+                : ["You are on pace — consider allocating surplus to accelerate this goal."]
+              ).map((item, index) => (
+                <View key={`${item}-${index}`} style={styles.recommendationRow}>
+                  <View style={styles.recommendationDot} />
+                  <Text style={styles.recommendationText}>{item}</Text>
+                </View>
+              ))}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
     </View>
   );
 }
 
 function GoalCard({ goal, onPress, onViewTransactions }: { goal: Goal; onPress: () => void; onViewTransactions?: () => void }) {
-  const tone = toneStyle(goal);
+  const isCompleted = String(goal.status || "ACTIVE").toUpperCase() === "COMPLETED";
+  const spent = Math.max(0, goal.spentAmount || 0);
+  const variance = goal.targetAmount - spent;
+  const tone = isCompleted ? { text: styles.toneAheadText, fill: styles.toneAheadFill, glow: styles.toneAheadGlow } : toneStyle(goal);
   return (
-    <Pressable style={({ pressed }) => [styles.goalCard, pressed ? styles.cardPressed : null]} onPress={onPress}>
+    <Pressable style={({ pressed }) => [styles.goalCard, isCompleted ? styles.goalCardCompleted : null, pressed ? styles.cardPressed : null]} onPress={onPress}>
       <View style={[styles.goalGlow, tone.glow]} />
       <View style={styles.goalCardHeader}>
         <Text style={styles.goalCardTitle}>{goal.title}</Text>
-        <View style={styles.goalHealth}>
-          <Text style={styles.healthLabel}>Health</Text>
-          <Text style={[styles.goalHealthText, tone.text]}>{healthLabel(goal)}</Text>
-          <Text style={styles.confidenceText}>Confidence: <Text style={styles.confidenceStrong}>{Math.round(goal.confidenceScore ?? progressOf(goal))}%</Text></Text>
-        </View>
+        {isCompleted ? (
+          <View style={styles.completedBadge}>
+            <MaterialIcons name="check-circle" size={14} color="#7dffa2" />
+            <Text style={styles.completedBadgeText}>Completed</Text>
+          </View>
+        ) : (
+          <View style={styles.goalHealth}>
+            <Text style={styles.healthLabel}>Health</Text>
+            <Text style={[styles.goalHealthText, tone.text]}>{healthLabel(goal)}</Text>
+            <Text style={styles.confidenceText}>Confidence: <Text style={styles.confidenceStrong}>{Math.round(goal.confidenceScore ?? progressOf(goal))}%</Text></Text>
+          </View>
+        )}
       </View>
       <View style={styles.goalFactsGrid}>
         <GoalFact label="Target:" value={goal.targetAmountLabel ?? formatCurrency(goal.targetAmount)} />
-        {(goal.spentAmount ?? 0) > 0 && (
-          <GoalFact label="Remaining:" value={goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - (goal.spentAmount || 0)))} />
+        {isCompleted ? (
+          <>
+            <GoalFact label="Actual Spent:" value={goal.spentAmountLabel ?? formatCurrency(spent)} />
+            <GoalFact
+              label={variance >= 0 ? "Under Budget:" : "Over Budget:"}
+              value={formatCurrency(Math.abs(variance), goal.currency ?? undefined)}
+            />
+            {goal.completedAt ? <GoalFact label="Completed:" value={formatDate(goal.completedAt)} /> : null}
+          </>
+        ) : (
+          <>
+            {spent > 0 && (
+              <GoalFact label="Remaining:" value={goal.resultantTargetAmountLabel ?? formatCurrency(Math.max(0, goal.targetAmount - spent))} />
+            )}
+            <GoalFact label="Current:" value={goal.currentAmountLabel ?? formatCurrency(goal.currentAmount)} />
+            <GoalFact label="Spent:" value={goal.spentAmountLabel ?? formatCurrency(spent)} />
+            <GoalFact label="Required / month:" value={goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)} />
+            <GoalFact label="ETA:" value={etaLabel(goal)} />
+          </>
         )}
-        <GoalFact label="Current:" value={goal.currentAmountLabel ?? formatCurrency(goal.currentAmount)} />
-        <GoalFact label="Spent:" value={goal.spentAmountLabel ?? formatCurrency(goal.spentAmount || 0)} />
-        <GoalFact label="Required / month:" value={goal.requiredMonthlyLabel ?? formatCurrency(goal.requiredMonthly)} />
-        <GoalFact label="ETA:" value={etaLabel(goal)} />
       </View>
       <View style={styles.goalProgressTrack}>
-        <View style={[styles.goalProgressFill, tone.fill, { width: `${progressOf(goal)}%` }]} />
+        <View style={[styles.goalProgressFill, tone.fill, { width: `${isCompleted ? 100 : progressOf(goal)}%` }]} />
       </View>
       <View style={styles.goalCardFooter}>
         {onViewTransactions ? (
@@ -975,6 +1186,88 @@ function GoalCard({ goal, onPress, onViewTransactions }: { goal: Goal; onPress: 
         </View>
       </View>
     </Pressable>
+  );
+}
+
+function CompleteGoalModal({
+  goal,
+  notes,
+  onChangeNotes,
+  saving,
+  onClose,
+  onConfirm,
+}: {
+  goal: Goal | null;
+  notes: string;
+  onChangeNotes: (value: string) => void;
+  saving: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  if (!goal) return null;
+  const spent = Math.max(0, goal.spentAmount || 0);
+  const variance = goal.targetAmount - spent;
+  const isUnderBudget = variance >= 0;
+
+  return (
+    <Modal visible={Boolean(goal)} transparent animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={styles.sheetBackdrop} edges={["bottom"]}>
+        <View style={styles.goalSheet}>
+          <View style={styles.grabHandle} />
+          <View style={styles.goalSheetHeader}>
+            <Text style={styles.goalSheetTitle}>Complete Goal</Text>
+            <Pressable onPress={onClose} style={styles.sheetIconButton}>
+              <MaterialIcons name="close" size={24} color="#c4c7c8" />
+            </Pressable>
+          </View>
+          <KeyboardAwareScrollView
+            contentContainerStyle={styles.completeModalBody}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={styles.completeModalTitle}>{goal.title}</Text>
+            <View style={styles.completeSummaryGrid}>
+              <View style={styles.completeSummaryCell}>
+                <Text style={styles.goalFactLabel}>Target</Text>
+                <Text style={styles.completeSummaryValue}>{formatCurrency(goal.targetAmount, goal.currency ?? undefined)}</Text>
+              </View>
+              <View style={styles.completeSummaryCell}>
+                <Text style={styles.goalFactLabel}>Actual Spent</Text>
+                <Text style={[styles.completeSummaryValue, { color: "#ffb4ab" }]}>{formatCurrency(spent, goal.currency ?? undefined)}</Text>
+              </View>
+              <View style={styles.completeSummaryCell}>
+                <Text style={styles.goalFactLabel}>{isUnderBudget ? "Under Budget" : "Over Budget"}</Text>
+                <Text style={[styles.completeSummaryValue, { color: isUnderBudget ? "#7dffa2" : "#ffb4ab" }]}>
+                  {formatCurrency(Math.abs(variance), goal.currency ?? undefined)}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.systemNote}>
+              <MaterialIcons name="info" size={20} color="#8e9192" />
+              <Text style={styles.systemNoteText}>
+                Your bank balance will not change (tagged expenses are already recorded). Linked transactions stay preserved and excluded from your Emergency Fund burn rate.
+              </Text>
+            </View>
+            <GoalInput
+              label="Closing Note (Optional)"
+              value={notes}
+              placeholder="Trip wrapped up!"
+              icon="notes"
+              multiline
+              onChangeText={onChangeNotes}
+            />
+            <View style={styles.goalSheetFooter}>
+              <Pressable style={styles.sheetCancelButton} onPress={onClose} disabled={saving}>
+                <Text style={styles.sheetCancelText}>CANCEL</Text>
+              </Pressable>
+              <Pressable style={styles.completeConfirmButton} onPress={onConfirm} disabled={saving}>
+                <Text style={styles.completeGoalButtonText}>{saving ? "CLOSING..." : "COMPLETE"}</Text>
+              </Pressable>
+            </View>
+          </KeyboardAwareScrollView>
+        </View>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -1471,4 +1764,24 @@ const styles = StyleSheet.create({
   efFooterEtaText: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(12), fontWeight: "700" },
   efWarningBadge: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: "rgba(249, 115, 22, 0.15)", marginTop: 6 },
   efWarningBadgeText: { color: "#fdba74", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700", letterSpacing: 0.5 },
+  goalCardCompleted: { opacity: 0.85, borderColor: "rgba(125,255,162,0.25)" },
+  completedSection: { marginTop: 8, gap: 12 },
+  completedToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, borderColor: "rgba(125,255,162,0.2)", backgroundColor: "#181a18" },
+  completedToggleLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
+  completedToggleText: { color: "#e5e2e1", fontFamily: "Hanken Grotesk", fontSize: fs(15), fontWeight: "600" },
+  completedList: { gap: 14 },
+  completedBadge: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: "rgba(125,255,162,0.12)", borderWidth: 1, borderColor: "rgba(125,255,162,0.28)", marginBottom: 4 },
+  completedBadgeText: { color: "#7dffa2", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
+  readyBadge: { alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: "rgba(176,198,255,0.14)", borderWidth: 1, borderColor: "rgba(176,198,255,0.3)", marginBottom: 4 },
+  readyBadgeText: { color: "#b0c6ff", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
+  completeGoalButton: { height: 48, borderRadius: 8, backgroundColor: "#7dffa2", flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center" },
+  completeGoalButtonText: { color: "#0b1510", fontFamily: "JetBrains Mono", fontSize: fs(13), letterSpacing: 1.2, fontWeight: "700" },
+  reopenGoalButton: { height: 48, borderRadius: 8, backgroundColor: "rgba(176,198,255,0.12)", borderWidth: 1, borderColor: "rgba(176,198,255,0.3)", flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center" },
+  reopenGoalButtonText: { color: "#b0c6ff", fontFamily: "JetBrains Mono", fontSize: fs(13), letterSpacing: 1.2, fontWeight: "700" },
+  completeModalBody: { paddingHorizontal: 24, paddingVertical: 16, gap: 20 },
+  completeModalTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(20), fontWeight: "700" },
+  completeSummaryGrid: { flexDirection: "row", gap: 8, borderRadius: 12, borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", backgroundColor: "#141414", padding: 14 },
+  completeSummaryCell: { flex: 1, gap: 4 },
+  completeSummaryValue: { color: "#ffffff", fontFamily: "JetBrains Mono", fontSize: fs(14), fontWeight: "700" },
+  completeConfirmButton: { flex: 1, height: 56, borderRadius: 999, backgroundColor: "#7dffa2", alignItems: "center", justifyContent: "center" },
 });

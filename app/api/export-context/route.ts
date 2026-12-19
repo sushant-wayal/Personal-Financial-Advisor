@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
 import { calculateCurrentBalance, calculateBurnRate, calculateMonthlySavingsRate, calculateRunway, categoryBreakdown, monthlyTrend, calculateAveragedMonthlyIncomeAndExpense } from "@/src/services/analytics";
-import { listGoals, predictETA, recommendMonthlyContribution } from "@/src/services/goals";
+import { listGoals, listCompletedGoals, predictETA, recommendMonthlyContribution } from "@/src/services/goals";
 import { getEnrichedBudgets } from "@/src/services/budgets";
 import { getEmergencyFundStatus } from "@/src/services/emergencyFund";
 import { getOrGenerateInvestmentSuggestion } from "@/src/services/investmentEngine";
@@ -44,6 +44,7 @@ export async function GET() {
             profile,
             transactions,
             goals,
+            completedGoals,
             subscriptions,
             memories,
             budgets,
@@ -71,6 +72,7 @@ export async function GET() {
                 include: { category: true },
             }),
             listGoals(),
+            listCompletedGoals(),
             prisma.subscription.findMany({ orderBy: { updatedAt: "desc" } }),
             prisma.aIMemory.findMany({ orderBy: { updatedAt: "desc" } }),
             getEnrichedBudgets(),
@@ -414,6 +416,18 @@ export async function GET() {
                 if (goal.notes) sections.push(`- **Notes:** ${goal.notes}`);
                 sections.push("");
             }
+        }
+
+        if (completedGoals.length > 0) {
+            sections.push("\n### Completed Goals\n");
+            sections.push(mdTable(
+                ["Goal", "Target", "Actual Spent", "Variance", "Completed On"],
+                completedGoals.map((g) => {
+                    const variance = g.targetAmount - (g.spentAmount || 0);
+                    const varLabel = variance >= 0 ? `${fmt(variance, g.currency || currency)} under` : `${fmt(Math.abs(variance), g.currency || currency)} over`;
+                    return [g.title, fmt(g.targetAmount, g.currency || currency), fmt(g.spentAmount || 0, g.currency || currency), varLabel, fmtDate(g.completedAt)];
+                }),
+            ));
         }
 
         // ── Subscriptions ──

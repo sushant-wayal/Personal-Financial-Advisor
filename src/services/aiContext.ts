@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { calculateBurnRate, calculateMonthlySavingsRate, calculateRunway, categoryBreakdown, monthlyTrend, calculateAveragedMonthlyIncomeAndExpense } from "./analytics";
 import { generateText } from "./gemini";
-import { listGoals, predictETA, recommendMonthlyContribution } from "./goals";
+import { listGoals, listCompletedGoals, predictETA, recommendMonthlyContribution } from "./goals";
 import { getResultantTarget } from "./goalProgress";
 import { getEnrichedBudgets } from "./budgets";
 import { getOrGenerateInvestmentSuggestion } from "./investmentEngine";
@@ -97,9 +97,10 @@ function summarizeSubscription(sub: any, currency: string) {
 
 export async function buildFinancialContext(limit = 24) {
     const investmentData = await getOrGenerateInvestmentSuggestion().catch(() => null);
-    const [transactions, goals, profile, subscriptions, memories, monthly, categoryData, savings, burn, runway, averages, budgets] = await Promise.all([
+    const [transactions, goals, completedGoals, profile, subscriptions, memories, monthly, categoryData, savings, burn, runway, averages, budgets] = await Promise.all([
         prisma.transaction.findMany({ orderBy: { timestamp: "desc" }, take: Math.max(12, Math.min(limit, 30)), include: { category: true } }),
         listGoals(),
+        listCompletedGoals(),
         prisma.financialProfile.findFirst(),
         prisma.subscription.findMany({ orderBy: { updatedAt: "desc" } }),
         prisma.aIMemory.findMany({
@@ -264,6 +265,24 @@ export async function buildFinancialContext(limit = 24) {
             categoryBreakdown: categoryData,
         },
         goals: summarizedGoals,
+        completedGoals: completedGoals.map((goal) => {
+            const goalCurrency = goal.currency || currency;
+            const variance = Number((goal.targetAmount - (goal.spentAmount || 0)).toFixed(2));
+            return {
+                id: goal.id,
+                title: goal.title,
+                status: "COMPLETED",
+                completedAt: goal.completedAt || null,
+                currency: goalCurrency,
+                targetAmount: goal.targetAmount,
+                targetAmountLabel: formatCurrency(goal.targetAmount, goalCurrency),
+                spentAmount: goal.spentAmount || 0,
+                spentAmountLabel: formatCurrency(goal.spentAmount || 0, goalCurrency),
+                varianceAmount: variance,
+                varianceLabel: formatCurrency(Math.abs(variance), goalCurrency),
+                notes: goal.notes || null,
+            };
+        }),
         subscriptions: {
             activeCount: activeSubscriptions.length,
             monthlyRecurringSpend: recurringMonthlySpend,
