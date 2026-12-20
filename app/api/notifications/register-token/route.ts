@@ -12,15 +12,15 @@ export async function POST(req: NextRequest) {
 
     const trimmed = expoPushToken.trim();
 
-    // Store push token in AIMemory for use by notifier.ts
+    // Deduplicate by exact token value while allowing multiple distinct devices.
     const existing = await prisma.aIMemory.findFirst({
-      where: { key: "expo_push_token" },
+      where: { key: "expo_push_token", value: trimmed },
     });
 
     if (existing) {
       await prisma.aIMemory.update({
         where: { id: existing.id },
-        data: { value: trimmed, updatedAt: new Date() },
+        data: { updatedAt: new Date() },
       });
     } else {
       await prisma.aIMemory.create({

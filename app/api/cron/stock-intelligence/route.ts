@@ -3,6 +3,7 @@ import { fetchUniverseData, isStockTradingDay } from "../../../../src/services/m
 import { generateDailyRecommendations } from "../../../../src/services/stockRecommendations";
 import { syncPaperPortfolioWithMarketBars } from "../../../../src/services/paperTrading";
 import { DEFAULT_UNIVERSE_SYMBOLS } from "../../../../src/config/stockEngineDefaults";
+import { notifyStockSignalsIfNew } from "../../../../src/services/proactiveIntelligence/notifier";
 
 export async function GET(req: NextRequest) {
   try {
@@ -41,6 +42,17 @@ export async function GET(req: NextRequest) {
     const run = await generateDailyRecommendations({ forceRerun: true });
     console.info(`[cron] Recommendations generated for ${run.marketSessionDate}: ${run.recommendations.length} total signals.`);
 
+    // 2b. Notify user if end-of-day close produced new BUY/SELL signals not yet alerted today
+    let notificationDispatched = false;
+    try {
+      notificationDispatched = await notifyStockSignalsIfNew({
+        sessionDate: run.marketSessionDate,
+        recommendations: run.recommendations,
+      });
+    } catch (notifyErr) {
+      console.warn("[cron/stock-intelligence] Notification dispatch notice:", notifyErr);
+    }
+
     // 3. Mark to market open paper trades
     const paperPortfolio = await syncPaperPortfolioWithMarketBars();
     console.info(`[cron] Paper portfolio synced. Active equity: ₹${paperPortfolio.totalEquity}.`);
@@ -52,6 +64,7 @@ export async function GET(req: NextRequest) {
       recommendationsCount: run.recommendations.length,
       symbolsUpdated: syncResult.successCount,
       paperEquity: paperPortfolio.totalEquity,
+      notificationDispatched,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Cron execution failed";

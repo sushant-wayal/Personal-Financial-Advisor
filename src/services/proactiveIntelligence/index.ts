@@ -15,7 +15,15 @@ import { generateDailyRecommendations } from "../stockRecommendations";
 import { generateDailyIpoRecommendations } from "../ipoRecommendations";
 import { fetchUniverseData, isStockTradingDay } from "../marketData";
 import { DEFAULT_UNIVERSE_SYMBOLS } from "../../config/stockEngineDefaults";
-import { dispatchDirectNotification } from "./notifier";
+import {
+  buildStockNotificationContent,
+  dispatchDirectNotification,
+  getMemoryValue,
+  LAST_STOCK_SIG_KEY,
+  LAST_SUGGESTION_ID_KEY,
+  notifyMonthlySuggestionIfNew,
+  setMemoryValue,
+} from "./notifier";
 import type { ActionableIntelligenceReport } from "./types";
 
 export async function runDailyProactiveIntelligence(options?: {
@@ -50,9 +58,10 @@ export async function runDailyProactiveIntelligence(options?: {
   const bestIpo = ipoRun.bestPick;
 
   // 4. Pre-calculate / Refresh Monthly Investment Suggestion & Stock Credit Pool
+  // Skip inline notification so this orchestrator handles dispatch once without racing.
   let monthlySuggestionResult: any = null;
   try {
-    monthlySuggestionResult = await getOrGenerateInvestmentSuggestion();
+    monthlySuggestionResult = await getOrGenerateInvestmentSuggestion({ skipNotification: true });
   } catch (err) {
     console.warn("[proactiveIntelligence] Investment engine cycle notice:", err);
   }
@@ -60,13 +69,21 @@ export async function runDailyProactiveIntelligence(options?: {
   // 5. Actionable Decision Analysis
   const hasStockAction = stockBuys.length > 0 || stockSells.length > 0;
   const hasIpoAction = bestIpo !== null && bestIpo.score.totalScore >= 60;
-  
-  // Check if a new monthly suggestion was generated in the last 24 hours
+
+  // Determine whether the active monthly suggestion still needs its one-time notification
+  // (avoids dropping suggestions created >24h ago over weekends or before a push token existed).
   const suggestionRecord = monthlySuggestionResult?.suggestion;
-  const isFreshMonthlySuggestion = suggestionRecord
-    ? Date.now() - new Date(suggestionRecord.createdAt).getTime() < 24 * 60 * 60 * 1000
-    : false;
-  const hasMonthlyMfAction = isFreshMonthlySuggestion && (suggestionRecord?.totalInvestable ?? 0) > 0;
+  const mfAmount = suggestionRecord?.totalInvestable ?? 0;
+  const stockCredit = suggestionRecord?.totalStockInvestable ?? 0;
+  const suggestionIsActionable = mfAmount > 0 || (suggestionRecord?.phase !== "CRISIS" && stockCredit > 0);
+  const lastNotifiedSuggestionId = suggestionRecord?.id
+    ? await getMemoryValue(LAST_SUGGESTION_ID_KEY)
+    : null;
+  const hasMonthlyMfAction = Boolean(
+    suggestionRecord?.id &&
+      suggestionIsActionable &&
+      lastNotifiedSuggestionId !== suggestionRecord.id,
+  );
 
   // Extract highlights
   const stockHighlights = stockBuys.map((b) => `${b.symbol} (${b.quantity} sh @ ₹${b.entryPrice.toFixed(0)})`);
@@ -75,12 +92,22 @@ export async function runDailyProactiveIntelligence(options?: {
   let notificationBody = "";
   let notificationRoute = "/";
   let shouldNotify = options?.forceNotify || false;
+  let stockSignature: string | null = null;
+  const stockSessionDate = stockRun?.marketSessionDate ?? ipoRun.sessionDate;
 
-  // Formulate direct notification
+  // Formulate direct notification for Stock / IPO
   if (hasStockAction && hasIpoAction) {
     shouldNotify = true;
+    const stockSummaryParts: string[] = [];
+    if (stockBuys.length > 0) {
+      stockSummaryParts.push(`${stockBuys.length} buy setup${stockBuys.length > 1 ? "s" : ""}`);
+    }
+    if (stockSells.length > 0) {
+      stockSummaryParts.push(`${stockSells.length} sell signal${stockSells.length > 1 ? "s" : ""}`);
+    }
+    stockSignature = `${stockSessionDate}|${buildStockNotificationContent(stockBuys, stockSells).signature}`;
     notificationTitle = "☀️ North Morning Intel: Action Items for Today";
-    notificationBody = `IPO: Apply for ${bestIpo.companyName} (+${bestIpo.gmpPercent.toFixed(0)}% expected gain). Stocks: ${stockBuys.length} swing setup${stockBuys.length > 1 ? "s" : ""} sized from your monthly credit.`;
+    notificationBody = `IPO: Apply for ${bestIpo.companyName} (+${bestIpo.gmpPercent.toFixed(0)}% expected gain). Stocks: ${stockSummaryParts.join(" & ")}.`;
     notificationRoute = "/stock-intelligence";
   } else if (hasIpoAction) {
     shouldNotify = true;
@@ -89,19 +116,24 @@ export async function runDailyProactiveIntelligence(options?: {
     notificationRoute = "/ipo-intelligence";
   } else if (hasStockAction) {
     shouldNotify = true;
-    notificationTitle = `🎯 Stock Alert: ${stockBuys.length} Swing Setup${stockBuys.length > 1 ? "s" : ""} Ready`;
-    notificationBody = `${stockHighlights.join(", ")} sized within your monthly trading credit with ATR stop-losses.`;
+    const stockContent = buildStockNotificationContent(stockBuys, stockSells);
+    stockSignature = `${stockSessionDate}|${stockContent.signature}`;
+    notificationTitle = stockContent.title;
+    notificationBody = stockContent.body;
     notificationRoute = "/stock-intelligence";
   } else if (hasMonthlyMfAction) {
     shouldNotify = true;
-    const mfAmt = Math.round(suggestionRecord.totalInvestable).toLocaleString("en-IN");
-    const stockCredit = Math.round(suggestionRecord.totalStockInvestable ?? 0).toLocaleString("en-IN");
+    const mfAmt = Math.round(mfAmount).toLocaleString("en-IN");
+    const stockCreditStr = Math.round(stockCredit).toLocaleString("en-IN");
     notificationTitle = "💼 Monthly Investment Plan Ready";
-    notificationBody = `Monthly surplus provisioned: ₹${mfAmt} for Mutual Funds (Nifty 50, Next 50, Midcap) and ₹${stockCredit} Stock Credit for this cycle.`;
+    notificationBody =
+      mfAmount > 0
+        ? `Monthly surplus provisioned: ₹${mfAmt} for Mutual Funds (Nifty 50, Next 50, Midcap) and ₹${stockCreditStr} Stock Credit for this cycle.`
+        : `Monthly stock credit provisioned: ₹${stockCreditStr} available for this cycle.`;
     notificationRoute = "/investments";
   }
 
-  // 6. Direct Dispatch (No DB Storage)
+  // 6. Direct Dispatch (No DB notification table)
   let notificationDispatched = false;
   if (shouldNotify && notificationTitle && notificationBody) {
     notificationDispatched = await dispatchDirectNotification({
@@ -110,9 +142,25 @@ export async function runDailyProactiveIntelligence(options?: {
       route: notificationRoute,
       metadata: {
         stockBuyCount: stockBuys.length,
+        stockSellCount: stockSells.length,
         bestIpoSymbol: bestIpo?.symbol,
       },
     });
+
+    if (notificationDispatched) {
+      if (stockSignature) {
+        await setMemoryValue(LAST_STOCK_SIG_KEY, stockSignature);
+      }
+      if (!hasStockAction && !hasIpoAction && hasMonthlyMfAction && suggestionRecord?.id) {
+        await setMemoryValue(LAST_SUGGESTION_ID_KEY, suggestionRecord.id);
+      }
+    }
+  }
+
+  // Do not suppress a newly generated Monthly MF plan just because Stock/IPO also fired today.
+  if ((hasStockAction || hasIpoAction) && hasMonthlyMfAction && suggestionRecord) {
+    const monthlyDispatched = await notifyMonthlySuggestionIfNew(suggestionRecord);
+    if (monthlyDispatched) notificationDispatched = true;
   }
 
   const durationMs = Date.now() - startTime;

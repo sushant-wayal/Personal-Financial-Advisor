@@ -23,7 +23,21 @@ vi.mock("../investmentEngine", () => ({
 }));
 
 vi.mock("./notifier", () => ({
+  LAST_STOCK_SIG_KEY: "last_notified_stock_signature",
+  LAST_SUGGESTION_ID_KEY: "last_notified_suggestion_id",
   dispatchDirectNotification: vi.fn().mockResolvedValue(true),
+  getMemoryValue: vi.fn().mockResolvedValue(null),
+  setMemoryValue: vi.fn().mockResolvedValue(undefined),
+  notifyMonthlySuggestionIfNew: vi.fn().mockResolvedValue(true),
+  buildStockNotificationContent: vi.fn((buys: Array<{ symbol: string; quantity: number; entryPrice: number }>, sells: Array<{ symbol: string }>) => {
+    const buySymbols = buys.map((b) => b.symbol.toUpperCase()).sort();
+    const sellSymbols = sells.map((s) => s.symbol.toUpperCase()).sort();
+    const signature = `BUY:${buySymbols.join(",")}|SELL:${sellSymbols.join(",")}`;
+    if (buys.length > 0 && sells.length === 0) {
+      return { title: `🎯 Stock Alert: ${buys.length} Swing Setup${buys.length > 1 ? "s" : ""} Ready`, body: "buys", signature };
+    }
+    return { title: `⚠️ Stock Sell Alert: ${sells.length} Exit Signal${sells.length > 1 ? "s" : ""}`, body: `Review ${sellSymbols.join(", ")}`, signature };
+  }),
 }));
 
 describe("Proactive Intelligence Orchestrator", () => {
@@ -109,6 +123,8 @@ describe("Proactive Intelligence Orchestrator", () => {
 
   it("suppresses notification when no actionable opportunities exist (Zero Spam)", async () => {
     vi.mocked(notifierService.dispatchDirectNotification).mockClear();
+    vi.mocked(notifierService.notifyMonthlySuggestionIfNew).mockClear();
+    vi.mocked(notifierService.getMemoryValue).mockResolvedValue("sug_old");
 
     vi.mocked(stockRecService.generateDailyRecommendations).mockResolvedValue({
       marketSessionDate: "2026-10-27",
@@ -134,7 +150,8 @@ describe("Proactive Intelligence Orchestrator", () => {
 
     vi.mocked(investmentEngineService.getOrGenerateInvestmentSuggestion).mockResolvedValue({
       suggestion: {
-        createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000), // 5 days old (not fresh)
+        id: "sug_old",
+        createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
         totalInvestable: 24000,
         totalStockInvestable: 16000,
       },
@@ -144,7 +161,62 @@ describe("Proactive Intelligence Orchestrator", () => {
 
     expect(report.hasStockAction).toBe(false);
     expect(report.hasIpoAction).toBe(false);
+    expect(report.hasMonthlyMfAction).toBe(false);
     expect(notifierService.dispatchDirectNotification).not.toHaveBeenCalled();
     expect(report.notificationDispatched).toBe(false);
+  });
+
+  it("notifies SELL-only stock alerts accurately and still dispatches unnotified monthly suggestion", async () => {
+    vi.mocked(notifierService.dispatchDirectNotification).mockClear();
+    vi.mocked(notifierService.notifyMonthlySuggestionIfNew).mockClear();
+    vi.mocked(notifierService.setMemoryValue).mockClear();
+    vi.mocked(notifierService.getMemoryValue).mockResolvedValue(null);
+
+    vi.mocked(stockRecService.generateDailyRecommendations).mockResolvedValue({
+      marketSessionDate: "2026-12-01",
+      marketRegime: "NEUTRAL",
+      financialPhase: "EF_BUILDING",
+      recommendations: [{ type: "SELL", symbol: "ETERNAL", exchange: "NSE" }],
+    } as any);
+
+    vi.mocked(ipoRecService.generateDailyIpoRecommendations).mockResolvedValue({
+      id: "run_3",
+      sessionDate: "2026-12-01",
+      marketRegime: "NEUTRAL",
+      totalOpenIpos: 0,
+      bestIpoSymbol: null,
+      bestIpoVerdict: "AVOID_ALL",
+      aiSynthesis: null,
+      bestPick: null,
+      openIpos: [],
+      upcomingIpos: [],
+      closedIpos: [],
+      personalBudget: {} as any,
+    });
+
+    vi.mocked(investmentEngineService.getOrGenerateInvestmentSuggestion).mockResolvedValue({
+      suggestion: {
+        id: "sug_weekend",
+        phase: "EF_BUILDING",
+        createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000), // >24h old (e.g. Friday evening)
+        totalInvestable: 15000,
+        totalStockInvestable: 3000,
+      },
+    } as any);
+
+    const report = await runDailyProactiveIntelligence();
+
+    expect(report.hasStockAction).toBe(true);
+    expect(report.hasMonthlyMfAction).toBe(true);
+    expect(report.notificationTitle).not.toContain("0 Swing Setup");
+    expect(report.notificationTitle).toContain("Sell");
+    expect(notifierService.dispatchDirectNotification).toHaveBeenCalledTimes(1);
+    expect(notifierService.notifyMonthlySuggestionIfNew).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "sug_weekend" }),
+    );
+    expect(notifierService.setMemoryValue).toHaveBeenCalledWith(
+      "last_notified_stock_signature",
+      "2026-12-01|BUY:|SELL:ETERNAL",
+    );
   });
 });

@@ -3,7 +3,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Font from "expo-font";
-import { Animated, Dimensions, PanResponder, View } from "react-native";
+import { Animated, AppState, Dimensions, PanResponder, View } from "react-native";
 import MaterialSymbolsOutlined from "../../assets/fonts/MaterialSymbolsOutlined.ttf";
 import HankenGrotesk from "../../assets/fonts/HankenGrotesk[wght].ttf";
 import InterFont from "../../assets/fonts/Inter[opsz,wght].ttf";
@@ -286,8 +286,15 @@ export default function RootLayout() {
   }, [loadFonts]);
 
   useEffect(() => {
-    // Automatically register device push token on startup
+    // Register device push token on startup and whenever the app returns to foreground
+    // (covers granting notification permission in OS Settings without a cold restart).
     void registerForPushNotificationsAsync();
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void registerForPushNotificationsAsync();
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   useEffect(() => {

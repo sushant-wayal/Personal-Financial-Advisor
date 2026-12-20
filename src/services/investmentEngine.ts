@@ -5,6 +5,7 @@ import { calculateEmergencyFundBurnRate } from "./efBurnRate";
 import { CREDIT_TYPES } from "./balance";
 import { clamp } from "./shared/math";
 import { daysBetween } from "./shared/dates";
+import { notifyMonthlySuggestionIfNew } from "./proactiveIntelligence/notifier";
 
 export type SalaryCycleInfo = {
     cycleDays: number;
@@ -448,7 +449,10 @@ export function getPhaseLabel(phase: FinancialPhase): string {
 /**
  * 5. Main Generator/Fetcher for Suggestions
  */
-export async function getOrGenerateInvestmentSuggestion(options?: { burnData?: Awaited<ReturnType<typeof calculateBurnRate>> }): Promise<InvestmentSuggestionResult> {
+export async function getOrGenerateInvestmentSuggestion(options?: {
+    burnData?: Awaited<ReturnType<typeof calculateBurnRate>>;
+    skipNotification?: boolean;
+}): Promise<InvestmentSuggestionResult> {
     const now = new Date();
     const sixMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 6, now.getDate());
 
@@ -604,6 +608,12 @@ export async function getOrGenerateInvestmentSuggestion(options?: { burnData?: A
             isManuallyEdited: false,
         },
     });
+
+    if (!options?.skipNotification && created?.id) {
+        void notifyMonthlySuggestionIfNew(created).catch((err) => {
+            console.warn("[investmentEngine] Notification dispatch notice:", err);
+        });
+    }
 
     return buildSuggestionResult(created, config, cycleDays, null, surplusComp, mfMinInvestments);
 }
