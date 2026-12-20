@@ -34,7 +34,29 @@ type EmergencyFundData = {
   tier?: number;
   efMonthlyDrip?: number;
   availableGoalCapacity?: number;
+  efBreakdown?: {
+    essentialMonthlyBurnRate?: number;
+  };
 };
+
+type EfBurnConfigResponse = {
+  ok?: boolean;
+  config?: {
+    normalizedCategories: string[];
+    essentialCategories: string[];
+  };
+  availableCategories?: string[];
+  emergencyFund?: EmergencyFundData;
+  error?: string;
+};
+
+function normalizeCategory(value: string): string {
+  return value.trim().replace(/\s+/g, " ");
+}
+
+function categoryKey(value: string): string {
+  return normalizeCategory(value).toLowerCase();
+}
 
 function apiUrl(path: string) {
   return `${API_BASE_URL}${path}`;
@@ -48,13 +70,23 @@ export default function EFSettingsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingCategories, setSavingCategories] = useState(false);
   const [profile, setProfile] = useState<Profile>({});
   const [efStatus, setEfStatus] = useState<EmergencyFundData | null>(null);
+  const [availableCategories, setAvailableCategories] = useState<string[]>([]);
+  const [defaultCategories, setDefaultCategories] = useState<string[]>([]);
+  const [normalizedCategories, setNormalizedCategories] = useState<string[]>([]);
+  const [essentialCategories, setEssentialCategories] = useState<string[]>([]);
+  const [customCategory, setCustomCategory] = useState("");
 
   const loadData = useCallback(async () => {
     try {
-      const resEf = await fetch(apiUrl("/api/emergency-fund"));
+      const [resEf, resCfg] = await Promise.all([
+        fetch(apiUrl("/api/emergency-fund")),
+        fetch(apiUrl("/api/emergency-fund/config")),
+      ]);
       const dataEf = await resEf.json();
+      const dataCfg = (await resCfg.json()) as EfBurnConfigResponse;
 
       if (dataEf.ok) {
         setEfStatus(dataEf);
@@ -62,7 +94,14 @@ export default function EFSettingsScreen() {
           setProfile(dataEf.profile);
         }
       }
-    } catch (e: any) {
+      if (dataCfg.ok && dataCfg.config) {
+        const cats = dataCfg.availableCategories ?? [];
+        setAvailableCategories(cats);
+        setDefaultCategories(cats);
+        setNormalizedCategories(dataCfg.config.normalizedCategories);
+        setEssentialCategories(dataCfg.config.essentialCategories);
+      }
+    } catch (e: unknown) {
       console.error("Failed to load EF settings", e);
     } finally {
       setLoading(false);
@@ -88,6 +127,82 @@ export default function EFSettingsScreen() {
   };
 
   const { showSuccess, showError } = useAlert();
+
+  const normalizedKeySet = new Set(normalizedCategories.map(categoryKey));
+  const essentialKeySet = new Set(essentialCategories.map(categoryKey));
+  const defaultKeySet = new Set(defaultCategories.map(categoryKey));
+
+  const toggleNormalizedCategory = (category: string) => {
+    const key = categoryKey(category);
+    if (normalizedKeySet.has(key)) {
+      setNormalizedCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+      setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+    } else {
+      setNormalizedCategories((prev) => [...prev, category]);
+    }
+  };
+
+  const toggleEssentialCategory = (category: string) => {
+    const key = categoryKey(category);
+    if (essentialKeySet.has(key)) {
+      setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+    } else {
+      setEssentialCategories((prev) => [...prev, category]);
+      if (!normalizedKeySet.has(key)) {
+        setNormalizedCategories((prev) => [...prev, category]);
+      }
+    }
+  };
+
+  const handleAddCustomCategory = () => {
+    const cleaned = normalizeCategory(customCategory);
+    const key = categoryKey(cleaned);
+    if (!cleaned) return;
+    if (!availableCategories.some((c) => categoryKey(c) === key)) {
+      setAvailableCategories((prev) => [...prev, cleaned]);
+    }
+    if (!normalizedKeySet.has(key)) {
+      setNormalizedCategories((prev) => [...prev, cleaned]);
+    }
+    setCustomCategory("");
+  };
+
+  const handleRemoveCustomCategory = (category: string) => {
+    const key = categoryKey(category);
+    setAvailableCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+    setNormalizedCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+    setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+  };
+
+  const persistBurnCategories = async (
+    body: { reset: true } | { normalizedCategories: string[]; essentialCategories: string[] },
+  ) => {
+    setSavingCategories(true);
+    try {
+      const res = await fetch(apiUrl("/api/emergency-fund/config"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = (await res.json()) as EfBurnConfigResponse;
+      if (!res.ok || !payload.ok || !payload.config) {
+        throw new Error(payload.error || "Failed to save burn rate categories");
+      }
+      if (payload.availableCategories) setAvailableCategories(payload.availableCategories);
+      setNormalizedCategories(payload.config.normalizedCategories);
+      setEssentialCategories(payload.config.essentialCategories);
+      if (payload.emergencyFund) setEfStatus(payload.emergencyFund);
+      clearClientCache();
+      showSuccess(
+        "Burn Categories Updated",
+        "reset" in body ? "Reset to default categories." : "Normalized and Essential EF categories saved.",
+      );
+    } catch (e: unknown) {
+      showError("Error", e instanceof Error ? e.message : String(e));
+    } finally {
+      setSavingCategories(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -203,6 +318,14 @@ export default function EFSettingsScreen() {
                   <Text style={styles.metricLabel}>Normalized Burn (EF Basis)</Text>
                   <Text style={styles.metricValue}>{formatCurrencyAmount(efStatus.avgMonthlyExpenses, "INR")}</Text>
                 </View>
+                {efStatus.efBreakdown?.essentialMonthlyBurnRate !== undefined && (
+                  <View style={styles.metricRow}>
+                    <Text style={styles.metricLabel}>Essential Burn (Reference)</Text>
+                    <Text style={styles.metricGreen}>
+                      {formatCurrencyAmount(efStatus.efBreakdown.essentialMonthlyBurnRate, "INR")}
+                    </Text>
+                  </View>
+                )}
                 <View style={styles.metricRow}>
                   <Text style={styles.metricLabel}>Target Reserve ({profile.emergencyFundMonths ?? 6} mo)</Text>
                   <Text style={styles.metricTarget}>{formatCurrencyAmount(efStatus.targetAmount, "INR")}</Text>
@@ -241,6 +364,98 @@ export default function EFSettingsScreen() {
           <Pressable onPress={handleSave} disabled={saving} style={[styles.saveBtn, saving && styles.saveBtnDisabled]}>
             <Text style={styles.saveBtnText}>{saving ? "Saving Changes..." : "Save Emergency Fund Settings"}</Text>
           </Pressable>
+
+          {/* Burn Rate Categories Card */}
+          <View style={styles.panelCard}>
+            <View style={styles.typeHeaderRow}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={styles.sectionKicker}>Burn Rate Categories</Text>
+                <Text style={styles.sectionSubtext}>
+                  Choose which categories count toward Normalized EF and Essential EF. Enabling Essential also enables Normalized.
+                </Text>
+              </View>
+              <Pressable
+                disabled={savingCategories}
+                onPress={() => void persistBurnCategories({ reset: true })}
+                style={styles.resetBtn}
+              >
+                <Text style={styles.resetBtnText}>Reset</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.typeTable}>
+              <View style={styles.typeTableHead}>
+                <Text style={[styles.typeHeadLabel, { flex: 1 }]}>CATEGORY</Text>
+                <Text style={[styles.typeHeadLabel, { width: 78, textAlign: "center" }]}>NORM</Text>
+                <Text style={[styles.typeHeadLabel, { width: 78, textAlign: "center" }]}>ESSENTIAL</Text>
+              </View>
+              {availableCategories.map((category) => {
+                const key = categoryKey(category);
+                const inNorm = normalizedKeySet.has(key);
+                const inEss = essentialKeySet.has(key);
+                const isCustom = !defaultKeySet.has(key);
+                return (
+                  <View key={key} style={styles.typeRow}>
+                    <View style={styles.typeNameCell}>
+                      <Text style={styles.typeNameText} numberOfLines={1}>
+                        {category}
+                      </Text>
+                      {isCustom && (
+                        <Pressable
+                          accessibilityLabel={`Remove ${category}`}
+                          onPress={() => handleRemoveCustomCategory(category)}
+                          style={styles.removeCustomBtn}
+                        >
+                          <MaterialIcons name="close" size={14} color="#f87171" />
+                        </Pressable>
+                      )}
+                    </View>
+                    <Pressable
+                      onPress={() => toggleNormalizedCategory(category)}
+                      style={[styles.typeToggle, inNorm ? styles.typeToggleNormOn : styles.typeToggleOff]}
+                    >
+                      <Text style={[styles.typeToggleText, inNorm && styles.typeToggleNormTextOn]}>
+                        {inNorm ? "ON" : "OFF"}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => toggleEssentialCategory(category)}
+                      style={[styles.typeToggle, inEss ? styles.typeToggleEssOn : styles.typeToggleOff]}
+                    >
+                      <Text style={[styles.typeToggleText, inEss && styles.typeToggleEssTextOn]}>
+                        {inEss ? "ON" : "OFF"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+
+            <View style={styles.addTypeRow}>
+              <TextInput
+                style={[styles.input, { flex: 1, height: 42 }]}
+                value={customCategory}
+                onChangeText={setCustomCategory}
+                placeholder="Add custom category (e.g. Pet Care)"
+                placeholderTextColor="#5f6368"
+                returnKeyType="done"
+                onSubmitEditing={handleAddCustomCategory}
+              />
+              <Pressable onPress={handleAddCustomCategory} style={styles.addTypeBtn}>
+                <Text style={styles.addTypeBtnText}>Add</Text>
+              </Pressable>
+            </View>
+
+            <Pressable
+              disabled={savingCategories}
+              onPress={() => void persistBurnCategories({ normalizedCategories, essentialCategories })}
+              style={[styles.saveTypesBtn, savingCategories && styles.saveBtnDisabled]}
+            >
+              <Text style={styles.saveTypesBtnText}>
+                {savingCategories ? "Saving Categories..." : "Save Burn Rate Categories"}
+              </Text>
+            </Pressable>
+          </View>
         </KeyboardAwareScrollView>
       )}
     </SafeAreaView>
@@ -311,4 +526,79 @@ const styles = StyleSheet.create({
   },
   saveBtnDisabled: { opacity: 0.5 },
   saveBtnText: { color: "#131313", fontFamily: "Hanken Grotesk", fontSize: fs(15), fontWeight: "700" },
+  typeHeaderRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  resetBtn: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "rgba(68,71,72,0.5)",
+    backgroundColor: "#171819",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  resetBtnText: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "600" },
+  typeTable: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(68,71,72,0.35)",
+    backgroundColor: "#171819",
+    overflow: "hidden",
+  },
+  typeTableHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(68,71,72,0.25)",
+    gap: 8,
+  },
+  typeHeadLabel: { color: "#8e9192", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
+  typeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(68,71,72,0.18)",
+    gap: 8,
+  },
+  typeNameCell: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  typeNameText: { color: "#e5e7eb", fontFamily: "JetBrains Mono", fontSize: fs(11), flexShrink: 1 },
+  removeCustomBtn: { padding: 2 },
+  typeToggle: {
+    width: 78,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  typeToggleOff: { backgroundColor: "#111213", borderColor: "rgba(68,71,72,0.35)" },
+  typeToggleNormOn: { backgroundColor: "rgba(245, 158, 11, 0.18)", borderColor: "#fbbf24" },
+  typeToggleEssOn: { backgroundColor: "rgba(52, 211, 153, 0.18)", borderColor: "#34d399" },
+  typeToggleText: { color: "#6b7280", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
+  typeToggleNormTextOn: { color: "#fbbf24" },
+  typeToggleEssTextOn: { color: "#34d399" },
+  addTypeRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  addTypeBtn: {
+    height: 42,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.45)",
+    backgroundColor: "rgba(251, 191, 36, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addTypeBtnText: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(12), fontWeight: "700" },
+  saveTypesBtn: {
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "rgba(251, 191, 36, 0.55)",
+    backgroundColor: "rgba(251, 191, 36, 0.16)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  saveTypesBtnText: { color: "#fbbf24", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700" },
 });

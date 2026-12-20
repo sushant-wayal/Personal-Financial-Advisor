@@ -7,7 +7,17 @@ import {
     type CommitmentSourceTx,
     type RecurringCommitmentItem,
 } from "./recurringCommitments";
-import { getEfSubPrefs, getEfTxOverrides, type EfSubscriptionPref, type EfTxOverride } from "./efOverrides";
+import {
+    DEFAULT_EXCLUDED_EF_CATEGORY_KEYS,
+    getDefaultEfBurnConfig,
+    getEfBurnConfig,
+    getEfSubPrefs,
+    getEfTxOverrides,
+    normalizeCategoryKey,
+    type EfBurnConfig,
+    type EfSubscriptionPref,
+    type EfTxOverride,
+} from "./efOverrides";
 
 export type EfExclusionReason =
     | "GOAL_LINKED"
@@ -16,7 +26,8 @@ export type EfExclusionReason =
     | "ONE_TIME"
     | "SELF_TRANSFER"
     | "DUPLICATE"
-    | "REFUND_NETTED";
+    | "REFUND_NETTED"
+    | "CATEGORY_EXCLUDED";
 
 export type EfExcludedItemSummary = {
     reason: EfExclusionReason;
@@ -203,10 +214,28 @@ export function computeEfBurnFromData(params: {
     budgets: EfBudgetInput[];
     txOverrides: Record<string, EfTxOverride>;
     subPrefs: Record<string, EfSubscriptionPref>;
+    burnConfig?: EfBurnConfig;
     profileMonthlyExpenses?: number | null;
     now?: Date;
 }): EfBurnBreakdown {
     const now = params.now ?? new Date();
+    const effectiveBurnConfig = params.burnConfig ?? getDefaultEfBurnConfig();
+    const isCustomized = Boolean(effectiveBurnConfig.customized);
+    const normalizedCatKeySet = new Set(effectiveBurnConfig.normalizedCategories.map(normalizeCategoryKey));
+    const essentialCatKeySet = new Set(effectiveBurnConfig.essentialCategories.map(normalizeCategoryKey));
+    const isCategoryNormalized = (categoryName: string): boolean => {
+        const key = normalizeCategoryKey(categoryName || "Miscellaneous");
+        if (isCustomized) return normalizedCatKeySet.has(key);
+        // Default mode keeps any custom user category not in the default excluded list (investment/salary).
+        return !DEFAULT_EXCLUDED_EF_CATEGORY_KEYS.has(key);
+    };
+    const isCategoryEssential = (categoryName: string): boolean => {
+        const key = normalizeCategoryKey(categoryName || "Miscellaneous");
+        if (isCustomized) return essentialCatKeySet.has(key);
+        return isEssentialCategoryName(categoryName);
+    };
+    const refundsAllowedInNormalized = isCustomized ? normalizedCatKeySet.has("refund") : true;
+    const refundsAllowedInEssential = isCustomized ? essentialCatKeySet.has("refund") : true;
     const slices = buildRollingMonthSlices(now, 6);
     const windowStart = slices[0].start;
     const windowEnd = slices[slices.length - 1].end;
@@ -219,6 +248,7 @@ export function computeEfBurnFromData(params: {
         SELF_TRANSFER: { label: "Self-transfers & card bill payments", totalAmount: 0, count: 0 },
         DUPLICATE: { label: "Duplicate transactions collapsed", totalAmount: 0, count: 0 },
         REFUND_NETTED: { label: "Refunds & reversals netted", totalAmount: 0, count: 0 },
+        CATEGORY_EXCLUDED: { label: "Excluded categories", totalAmount: 0, count: 0 },
     };
 
     const recordExclusion = (reason: EfExclusionReason, amount: number) => {
@@ -253,13 +283,17 @@ export function computeEfBurnFromData(params: {
 
     // 1. Separate credits/refunds vs debits, and collapse non-manual duplicates within 2 minutes
     const refunds: typeof windowTxs = [];
-    const debits: Array<(typeof windowTxs)[number] & { remainingAmount: number }> = [];
+    const debits: Array<(typeof windowTxs)[number] & { remainingAmount: number; essentialRemainingAmount: number }> = [];
     const recentSeenBySignature = new Map<string, { ts: number; source: string | null | undefined }>();
 
     for (const tx of windowTxs) {
         const isRefund = tx.typeUpper === "REFUND" || tx.categoryName.toLowerCase() === "refund";
         if (isRefund) {
-            refunds.push(tx);
+            if (refundsAllowedInNormalized) {
+                refunds.push(tx);
+            } else {
+                recordExclusion("CATEGORY_EXCLUDED", tx.absAmount);
+            }
             continue;
         }
         if (CREDIT_NON_REFUND_TYPES.has(tx.typeUpper)) {
@@ -289,7 +323,7 @@ export function computeEfBurnFromData(params: {
             continue;
         }
         recentSeenBySignature.set(dupSig, { ts: tx.ts.getTime(), source: tx.source });
-        debits.push({ ...tx, remainingAmount: tx.absAmount });
+        debits.push({ ...tx, remainingAmount: tx.absAmount, essentialRemainingAmount: tx.absAmount });
     }
 
     // 2. Match refunds against debits within ±45 days (same merchant first, then unmatched slice refunds)
@@ -309,6 +343,9 @@ export function computeEfBurnFromData(params: {
             if (remainingRefund <= 0) break;
             const applied = Math.min(deb.remainingAmount, remainingRefund);
             deb.remainingAmount = roundTo(deb.remainingAmount - applied, 2);
+            if (refundsAllowedInEssential) {
+                deb.essentialRemainingAmount = Math.max(0, roundTo(deb.essentialRemainingAmount - applied, 2));
+            }
             remainingRefund = roundTo(remainingRefund - applied, 2);
             recordExclusion("REFUND_NETTED", applied);
         }
@@ -330,19 +367,25 @@ export function computeEfBurnFromData(params: {
     const eligibleDebits: Array<{
         id: string;
         amount: number;
+        essentialAmount: number;
         merchant: string;
         merchantKey: string;
         timestamp: Date;
         categoryName: string;
         efClassification: string | null;
         isEssential: boolean;
+        essentialCategoryAllowed: boolean;
         notesAndRaw: string;
     }> = [];
 
     for (const tx of debits) {
-        if (tx.remainingAmount <= 0) continue;
+        if (tx.remainingAmount <= 0 && tx.essentialRemainingAmount <= 0) continue;
         const ov = tx.override?.classification;
         const textBlob = `${tx.merchant} ${tx.notes || ""} ${tx.rawText || ""}`;
+        const catKey = normalizeCategoryKey(tx.categoryName);
+        const categoryNormalized = isCategoryNormalized(tx.categoryName);
+        // Explicitly opted-in investment categories bypass the automatic investment filter.
+        const optedInInvestmentCategory = isCustomized && INVESTMENT_CATEGORIES.has(catKey) && categoryNormalized;
 
         // Precedence 1: Explicit user override
         if (ov === "EXCLUDE_ONE_TIME") {
@@ -371,11 +414,12 @@ export function computeEfBurnFromData(params: {
         }
 
         if (!forcedInclude) {
-            // Precedence 3: Investment contributions
+            // Precedence 3: Investment contributions (unless user opted this investment category in)
             if (
-                INVESTMENT_TYPES.has(tx.typeUpper) ||
-                INVESTMENT_CATEGORIES.has(tx.categoryName.toLowerCase()) ||
-                INVESTMENT_MERCHANT_REGEX.test(tx.merchant)
+                !optedInInvestmentCategory &&
+                (INVESTMENT_TYPES.has(tx.typeUpper) ||
+                    INVESTMENT_CATEGORIES.has(catKey) ||
+                    INVESTMENT_MERCHANT_REGEX.test(tx.merchant))
             ) {
                 recordExclusion("INVESTMENT", tx.remainingAmount);
                 continue;
@@ -390,7 +434,13 @@ export function computeEfBurnFromData(params: {
                 continue;
             }
 
-            // Precedence 5: Refundable deposits (matched ReceivableAsset OR explicit deposit metadata)
+            // Precedence 5: Category exclusion configured by user
+            if (!categoryNormalized) {
+                recordExclusion("CATEGORY_EXCLUDED", tx.remainingAmount);
+                continue;
+            }
+
+            // Precedence 6: Refundable deposits (matched ReceivableAsset OR explicit deposit metadata)
             const matchedReceivable = depositReceivables.some((rec) => {
                 if (rec.principalAmount <= 0) return false;
                 const amtDiffRatio = Math.abs(rec.principalAmount - tx.remainingAmount) / rec.principalAmount;
@@ -403,41 +453,49 @@ export function computeEfBurnFromData(params: {
                 continue;
             }
 
-            // Precedence 6: Explicit one-time relocation / non-recurring metadata
+            // Precedence 7: Explicit one-time relocation / non-recurring metadata
             if (ONE_TIME_TEXT_REGEX.test(`${tx.notes || ""} ${tx.rawText || ""}`)) {
                 recordExclusion("ONE_TIME", tx.remainingAmount);
                 continue;
             }
         }
 
-        const isEssential = tx.override?.isEssential ?? isEssentialCategoryName(tx.categoryName);
+        const isEssential = tx.override?.isEssential ?? isCategoryEssential(tx.categoryName);
         eligibleDebits.push({
             id: tx.id,
             amount: tx.remainingAmount,
+            essentialAmount: tx.essentialRemainingAmount,
             merchant: tx.merchant,
             merchantKey: tx.merchantKey,
             timestamp: tx.ts,
             categoryName: tx.categoryName,
             efClassification: ov ?? null,
             isEssential,
+            essentialCategoryAllowed: isEssential,
             notesAndRaw: textBlob,
         });
     }
 
     // 4. Separate Recurring Commitments vs Variable Expenses (zero double counting)
-    const commitmentSourceTxs: CommitmentSourceTx[] = eligibleDebits.map((t) => ({
-        id: t.id,
-        amount: t.amount,
-        merchant: t.merchant,
-        timestamp: t.timestamp,
-        categoryName: t.categoryName,
-        efClassification: t.efClassification,
-    }));
+    const commitmentSourceTxs: CommitmentSourceTx[] = eligibleDebits
+        .filter((t) => t.amount > 0)
+        .map((t) => ({
+            id: t.id,
+            amount: t.amount,
+            merchant: t.merchant,
+            timestamp: t.timestamp,
+            categoryName: t.categoryName,
+            efClassification: t.efClassification,
+            essentialCategoryAllowed: t.essentialCategoryAllowed,
+        }));
 
     const { commitments, matchedTxIds, supersededCommitments } = buildRecurringCommitments({
         transactions: commitmentSourceTxs,
         subscriptions: params.subscriptions,
         subPrefs: params.subPrefs,
+        normalizedSubscriptionCategoryAllowed: isCategoryNormalized("Subscription"),
+        essentialSubscriptionCategoryAllowed: isCategoryEssential("Subscription"),
+        isEssentialCategory: isCategoryEssential,
         now,
     });
 
@@ -527,7 +585,7 @@ export function computeEfBurnFromData(params: {
         if (idx < 0) continue;
         sliceVarTotals[idx] += tx.amount;
         if (tx.isEssential) {
-            sliceEssentialVarTotals[idx] += tx.amount;
+            sliceEssentialVarTotals[idx] += tx.essentialAmount;
         }
         const catMap = sliceCategoryTotals[idx];
         catMap.set(tx.categoryName, (catMap.get(tx.categoryName) ?? 0) + tx.amount);
@@ -537,7 +595,9 @@ export function computeEfBurnFromData(params: {
     for (let i = 0; i < slices.length; i++) {
         if (unmatchedRefundsBySlice[i] > 0) {
             sliceVarTotals[i] = Math.max(0, sliceVarTotals[i] - unmatchedRefundsBySlice[i]);
-            sliceEssentialVarTotals[i] = Math.max(0, sliceEssentialVarTotals[i] - unmatchedRefundsBySlice[i]);
+            if (refundsAllowedInEssential) {
+                sliceEssentialVarTotals[i] = Math.max(0, sliceEssentialVarTotals[i] - unmatchedRefundsBySlice[i]);
+            }
         }
     }
 
@@ -589,7 +649,7 @@ export function computeEfBurnFromData(params: {
         // Cold-start fallback (< 15 days of history)
         fallbackUsed = true;
         const nonInvBudgets = params.budgets
-            .filter((b) => !INVESTMENT_CATEGORIES.has((b.category?.name || "").toLowerCase()))
+            .filter((b) => isCategoryNormalized((b.category?.name || "Miscellaneous").trim()))
             .reduce((s, b) => s + Math.max(0, b.monthlyLimit || 0), 0);
         const profileExp = Math.max(0, params.profileMonthlyExpenses ?? 0);
         const baseFallback = profileExp > 0 ? profileExp : nonInvBudgets;
@@ -699,7 +759,11 @@ export function computeEfBurnFromData(params: {
     };
 }
 
-export async function calculateEmergencyFundBurnRate(options?: { now?: Date; profileMonthlyExpenses?: number | null }): Promise<EfBurnBreakdown> {
+export async function calculateEmergencyFundBurnRate(options?: {
+    now?: Date;
+    profileMonthlyExpenses?: number | null;
+    burnConfig?: EfBurnConfig;
+}): Promise<EfBurnBreakdown> {
     const now = options?.now ?? new Date();
     const slices = buildRollingMonthSlices(now, 6);
     const windowStart = slices[0].start;
@@ -722,7 +786,7 @@ export async function calculateEmergencyFundBurnRate(options?: { now?: Date; pro
         }
     };
 
-    const [transactions, earliestTx, subscriptions, receivables, budgets, txOverrides, subPrefs, profile] = await Promise.all([
+    const [transactions, earliestTx, subscriptions, receivables, budgets, txOverrides, subPrefs, burnConfig, profile] = await Promise.all([
         safeFindMany(() =>
             prisma.transaction.findMany({
                 where: { timestamp: { gte: windowStart, lt: windowEnd } },
@@ -781,6 +845,7 @@ export async function calculateEmergencyFundBurnRate(options?: { now?: Date; pro
         ),
         getEfTxOverrides(),
         getEfSubPrefs(),
+        options?.burnConfig ? Promise.resolve(options.burnConfig) : getEfBurnConfig(),
         options?.profileMonthlyExpenses !== undefined
             ? Promise.resolve({ monthlyExpenses: options.profileMonthlyExpenses })
             : safeFindFirst(() => prisma.financialProfile.findFirst({ select: { monthlyExpenses: true } })),
@@ -794,6 +859,7 @@ export async function calculateEmergencyFundBurnRate(options?: { now?: Date; pro
         budgets,
         txOverrides,
         subPrefs,
+        burnConfig,
         profileMonthlyExpenses: options?.profileMonthlyExpenses ?? profile?.monthlyExpenses ?? 0,
         now,
     });

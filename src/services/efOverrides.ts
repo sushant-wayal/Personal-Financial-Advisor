@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { FALLBACK_CATEGORIES } from "../data/transactionOptions";
 
 export type EfTxClassification =
     | "AUTO"
@@ -24,6 +25,13 @@ export type EfSubscriptionPref = {
     updatedAt?: string;
 };
 
+export type EfBurnConfig = {
+    normalizedCategories: string[];
+    essentialCategories: string[];
+    customized?: boolean;
+    updatedAt?: string;
+};
+
 export const VALID_EF_CLASSIFICATIONS = new Set<EfTxClassification>([
     "AUTO",
     "INCLUDE_RECURRING",
@@ -35,10 +43,53 @@ export const VALID_EF_CLASSIFICATIONS = new Set<EfTxClassification>([
     "NOT_DUPLICATE",
 ]);
 
+export const DEFAULT_EXCLUDED_EF_CATEGORY_KEYS = new Set([
+    "investment",
+    "investments",
+    "mutual fund",
+    "mutual funds",
+    "stocks",
+    "sip",
+    "nps",
+    "salary",
+]);
+
+export const DEFAULT_NORMALIZED_EF_CATEGORIES: string[] = [
+    "Food",
+    "Groceries",
+    "Shopping",
+    "Transport",
+    "Bills",
+    "Rent",
+    "Family Support",
+    "Maid",
+    "Healthcare",
+    "Education",
+    "Entertainment",
+    "Subscription",
+    "Travel",
+    "Insurance",
+    "Refund",
+    "Miscellaneous",
+];
+
+export const DEFAULT_ESSENTIAL_EF_CATEGORIES: string[] = [
+    "Rent",
+    "Family Support",
+    "Maid",
+    "Groceries",
+    "Bills",
+    "Healthcare",
+    "Insurance",
+    "Education",
+    "Refund",
+];
+
 const TX_OVERRIDES_KEY = "ef_tx_overrides";
 const SUB_PREFS_KEY = "ef_sub_prefs";
+const BURN_CONFIG_KEY = "ef_burn_config";
 
-// shortcut: EF overrides live in AIMemory JSON blobs to avoid altering production Transaction/Subscription columns before a coordinated DB migration.
+// shortcut: EF overrides and burn-category config live in AIMemory JSON blobs to avoid altering production tables before a coordinated DB migration.
 
 async function readJsonMemory<T extends Record<string, unknown>>(key: string): Promise<T> {
     try {
@@ -155,4 +206,109 @@ export async function setEfSubPref(
     };
     await writeJsonMemory(SUB_PREFS_KEY, "EF Subscription Preferences", prefs);
     return prefs;
+}
+
+export function normalizeCategoryKey(value: string): string {
+    return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function normalizeCategoryList(values: unknown): string[] {
+    if (!Array.isArray(values)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of values) {
+        if (typeof raw !== "string") continue;
+        const cleaned = raw.trim().replace(/\s+/g, " ");
+        const key = cleaned.toLowerCase();
+        if (!cleaned || seen.has(key)) continue;
+        seen.add(key);
+        out.push(cleaned);
+    }
+    return out;
+}
+
+export function getDefaultEfBurnConfig(): EfBurnConfig {
+    return {
+        normalizedCategories: [...DEFAULT_NORMALIZED_EF_CATEGORIES],
+        essentialCategories: [...DEFAULT_ESSENTIAL_EF_CATEGORIES],
+        customized: false,
+    };
+}
+
+export async function getEfBurnConfig(): Promise<EfBurnConfig> {
+    const raw = await readJsonMemory<Partial<EfBurnConfig>>(BURN_CONFIG_KEY);
+    if (!Array.isArray(raw.normalizedCategories) || !Array.isArray(raw.essentialCategories)) {
+        return getDefaultEfBurnConfig();
+    }
+    const normalizedCategories = normalizeCategoryList(raw.normalizedCategories);
+    const normalizedKeySet = new Set(normalizedCategories.map(normalizeCategoryKey));
+    const essentialCategories = normalizeCategoryList(raw.essentialCategories).filter((c) =>
+        normalizedKeySet.has(normalizeCategoryKey(c)),
+    );
+    return {
+        normalizedCategories,
+        essentialCategories,
+        customized: raw.customized !== false,
+        updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
+    };
+}
+
+export async function setEfBurnConfig(
+    input: { reset: true } | { normalizedCategories: string[]; essentialCategories: string[] },
+): Promise<EfBurnConfig> {
+    if ("reset" in input) {
+        const defaults: EfBurnConfig = {
+            ...getDefaultEfBurnConfig(),
+            customized: false,
+            updatedAt: new Date().toISOString(),
+        };
+        await writeJsonMemory(BURN_CONFIG_KEY, "EF Burn Rate Category Config", defaults);
+        return defaults;
+    }
+
+    const normalizedCategories = normalizeCategoryList(input.normalizedCategories);
+    const rawEssential = normalizeCategoryList(input.essentialCategories);
+    const normalizedKeySet = new Set(normalizedCategories.map(normalizeCategoryKey));
+    // Any category included in essential EF must also be eligible in normalized EF.
+    for (const c of rawEssential) {
+        const key = normalizeCategoryKey(c);
+        if (!normalizedKeySet.has(key)) {
+            normalizedCategories.push(c);
+            normalizedKeySet.add(key);
+        }
+    }
+    const next: EfBurnConfig = {
+        normalizedCategories,
+        essentialCategories: rawEssential,
+        customized: true,
+        updatedAt: new Date().toISOString(),
+    };
+    await writeJsonMemory(BURN_CONFIG_KEY, "EF Burn Rate Category Config", next);
+    return next;
+}
+
+export async function getAvailableEfCategories(config?: EfBurnConfig): Promise<string[]> {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const add = (raw?: string | null) => {
+        if (!raw) return;
+        const cleaned = raw.trim().replace(/\s+/g, " ");
+        const key = cleaned.toLowerCase();
+        if (!cleaned || seen.has(key)) return;
+        seen.add(key);
+        out.push(cleaned);
+    };
+
+    for (const c of FALLBACK_CATEGORIES) add(c);
+    if (config) {
+        for (const c of config.normalizedCategories) add(c);
+        for (const c of config.essentialCategories) add(c);
+    }
+    try {
+        const rows = await prisma.category.findMany({ select: { name: true } });
+        for (const row of rows) add(row.name);
+    } catch {
+        // Fall back to default + configured categories if DB query fails
+    }
+    return out;
 }

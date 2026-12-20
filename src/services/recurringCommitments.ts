@@ -10,6 +10,7 @@ export type CommitmentSourceTx = {
     timestamp: Date | string;
     categoryName: string;
     efClassification?: string | null;
+    essentialCategoryAllowed?: boolean;
 };
 
 export type PersistedSubscriptionInput = {
@@ -200,13 +201,24 @@ export function buildRecurringCommitments(params: {
     transactions: CommitmentSourceTx[];
     subscriptions: PersistedSubscriptionInput[];
     subPrefs: Record<string, EfSubscriptionPref>;
+    normalizedSubscriptionCategoryAllowed?: boolean;
+    essentialSubscriptionCategoryAllowed?: boolean;
+    isEssentialCategory?: (categoryName: string) => boolean;
     now: Date;
 }): {
     commitments: RecurringCommitmentItem[];
     matchedTxIds: Set<string>;
     supersededCommitments: RecurringCommitmentItem[];
 } {
-    const { transactions, subscriptions, subPrefs, now } = params;
+    const {
+        transactions,
+        subscriptions,
+        subPrefs,
+        normalizedSubscriptionCategoryAllowed = true,
+        essentialSubscriptionCategoryAllowed = true,
+        isEssentialCategory = isEssentialCategoryName,
+        now,
+    } = params;
     const matchedTxIds = new Set<string>();
     const commitments: RecurringCommitmentItem[] = [];
     const subByMerchantKey = new Map<string, PersistedSubscriptionInput>();
@@ -237,8 +249,8 @@ export function buildRecurringCommitments(params: {
         const includeInEf = pref?.includeInEf ?? true;
 
         const merchantTxs = txsByMerchant.get(key) ?? [];
-        if (!sub.active || !includeInEf) {
-            // If explicitly paused or excluded from EF, mark handled so detector doesn't re-add it.
+        if (!sub.active || !includeInEf || !normalizedSubscriptionCategoryAllowed) {
+            // If explicitly paused, excluded from EF, or Subscription category is disabled, mark handled so detector doesn't re-add it.
             handledKeys.add(key);
             continue;
         }
@@ -249,9 +261,10 @@ export function buildRecurringCommitments(params: {
             (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
         );
         const primaryCat = sortedTxs[0]?.categoryName || "Subscription";
-        const isEssential = pref?.isEssential ?? (
-            isEssentialCategoryName(primaryCat) || FIXED_COMMITMENT_CATEGORIES.has(primaryCat.toLowerCase())
-        );
+        const subEssentialAllowed = sortedTxs.length > 0
+            ? (sortedTxs[0].essentialCategoryAllowed ?? isEssentialCategory(primaryCat))
+            : essentialSubscriptionCategoryAllowed;
+        const isEssential = pref?.isEssential ?? subEssentialAllowed;
 
         for (const tx of sortedTxs) {
             matchedTxIds.add(tx.id);
@@ -362,6 +375,7 @@ export function buildRecurringCommitments(params: {
             matchedTxIds.add(tx.id);
         }
 
+        const isEssential = sortedDesc[0]?.essentialCategoryAllowed ?? (isEssentialCategory(primaryCat) || isFixedCat);
         commitments.push({
             id: `det:${key}`,
             merchant: sortedDesc[0].merchant,
@@ -370,7 +384,7 @@ export function buildRecurringCommitments(params: {
             interval: detectedInterval,
             amount: effectiveAmount,
             monthlyEquivalent: toMonthlyEquivalent(effectiveAmount, detectedInterval),
-            isEssential: isEssentialCategoryName(primaryCat) || isFixedCat,
+            isEssential,
             source: explicitRecurring ? "manual_tx" : "detected",
             amountPolicy: policy,
             occurrenceCount: occurrencesDesc.length,

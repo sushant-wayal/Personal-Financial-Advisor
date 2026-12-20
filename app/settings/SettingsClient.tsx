@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Download, FileText, Check, Loader2 } from "lucide-react";
+import { EfBurnCategorySettings } from "./components/EfBurnCategorySettings";
 
 function formatCurrency(amount: number, currency = "INR") {
     return new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount || 0);
@@ -364,6 +365,12 @@ export default function SettingsClient() {
                                             <span className="text-slate-400">Normalized Monthly Burn (EF Basis)</span>
                                             <span className="font-mono text-slate-200">{formatCurrency(efStatus.avgMonthlyExpenses, currency)}</span>
                                         </div>
+                                        {efStatus.efBreakdown && (
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className="text-slate-400">Essential Monthly Burn (Reference)</span>
+                                                <span className="font-mono text-emerald-300">{formatCurrency(efStatus.efBreakdown.essentialMonthlyBurnRate, currency)}</span>
+                                            </div>
+                                        )}
                                         <div className="flex items-center justify-between text-xs">
                                             <span className="text-slate-400">Target Reserve ({months} mo)</span>
                                             <span className="font-mono text-orange-400 font-semibold">{formatCurrency(efStatus.targetAmount, currency)}</span>
@@ -398,6 +405,14 @@ export default function SettingsClient() {
                                         </div>
                                     </div>
                                 )}
+
+                                <EfBurnCategorySettings
+                                    onSaved={(updatedEf) => {
+                                        if (updatedEf && typeof updatedEf === "object") {
+                                            setEfStatus(updatedEf);
+                                        }
+                                    }}
+                                />
                             </div>
 
                             {/* Monthly Investment Configuration Section */}

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { buildRollingMonthSlices, computeEfBurnFromData, type EfTransactionInput } from "./efBurnRate";
+import {
+    DEFAULT_ESSENTIAL_EF_CATEGORIES,
+    DEFAULT_NORMALIZED_EF_CATEGORIES,
+    normalizeCategoryList,
+} from "./efOverrides";
 
 function makeRefScenario(now: Date): EfTransactionInput[] {
     const txs: EfTransactionInput[] = [];
@@ -355,5 +360,182 @@ describe("efBurnRate engine", () => {
             now,
         });
         expect(withoutGoal.normalizedBurnRate).toBe(18000);
+    });
+
+    it("supports configurable normalized and essential categories", () => {
+        const now = new Date(2026, 11, 15, 12, 0, 0);
+        const baseTxs = makeRefScenario(now);
+
+        // 1. Remove Food & Shopping from normalized; add Transport to essential; remove Family Support from essential
+        const customized = computeEfBurnFromData({
+            transactions: baseTxs,
+            earliestTxDate: new Date(2026, 4, 1),
+            subscriptions: [],
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            burnConfig: {
+                normalizedCategories: DEFAULT_NORMALIZED_EF_CATEGORIES.filter(
+                    (c) => c !== "Food" && c !== "Shopping",
+                ),
+                essentialCategories: [
+                    ...DEFAULT_ESSENTIAL_EF_CATEGORIES.filter((c) => c !== "Family Support"),
+                    "Transport",
+                ],
+                customized: true,
+            },
+            now,
+        });
+        // Recurring 65,133 + variable (Groceries 6k + Transport 2k) = 73,133
+        expect(customized.normalizedBurnRate).toBe(73133);
+        // Essential: Rent 20k + Maid 1,800 + Groceries 6k + Transport 2k = 29,800 (Family Support excluded)
+        expect(customized.essentialMonthlyBurnRate).toBe(29800);
+        expect(customized.excludedSummary.find((e) => e.reason === "CATEGORY_EXCLUDED")?.count).toBe(12);
+
+        // 2. Opt in Investment (even with Groww SIP merchant) + custom category "Pet Care"
+        const slices = buildRollingMonthSlices(now, 6);
+        const day = new Date(slices[5].start.getTime() + 2 * 24 * 60 * 60 * 1000);
+        const optedIn = computeEfBurnFromData({
+            transactions: [
+                {
+                    id: "inv-1",
+                    amount: 10000,
+                    merchant: "Groww SIP",
+                    timestamp: day,
+                    type: "DEBIT",
+                    transactionType: "DEBIT",
+                    category: { name: "Investment" },
+                },
+                {
+                    id: "pet-1",
+                    amount: 3000,
+                    merchant: "Heads Up For Tails",
+                    timestamp: new Date(day.getTime() + 24 * 60 * 60 * 1000),
+                    type: "DEBIT",
+                    transactionType: "DEBIT",
+                    category: { name: "Pet Care" },
+                },
+                {
+                    id: "groc-1",
+                    amount: 5000,
+                    merchant: "Blinkit",
+                    timestamp: new Date(day.getTime() + 2 * 24 * 60 * 60 * 1000),
+                    type: "DEBIT",
+                    transactionType: "DEBIT",
+                    category: { name: "Groceries" },
+                },
+            ],
+            earliestTxDate: slices[5].start,
+            subscriptions: [],
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            burnConfig: {
+                normalizedCategories: [...DEFAULT_NORMALIZED_EF_CATEGORIES, "Investment", "pet care"],
+                essentialCategories: [...DEFAULT_ESSENTIAL_EF_CATEGORIES, "Investment"],
+                customized: true,
+            },
+            now,
+        });
+        expect(optedIn.normalizedBurnRate).toBe(18000); // 10k Investment + 3k Pet Care + 5k Groceries
+        expect(optedIn.essentialMonthlyBurnRate).toBe(15000); // 10k Investment + 5k Groceries
+
+        // 3. Default (non-customized) mode still keeps custom DB categories like "Fitness" in normalized burn
+        const defaultWithCustomDb = computeEfBurnFromData({
+            transactions: [
+                {
+                    id: "fit-1",
+                    amount: 2500,
+                    merchant: "Cult Fit",
+                    timestamp: day,
+                    type: "DEBIT",
+                    transactionType: "DEBIT",
+                    category: { name: "Fitness" },
+                },
+            ],
+            earliestTxDate: slices[5].start,
+            subscriptions: [],
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            now,
+        });
+        expect(defaultWithCustomDb.normalizedBurnRate).toBe(2500);
+        expect(defaultWithCustomDb.essentialMonthlyBurnRate).toBe(0);
+
+        // 4. Normalize helper deduplicates case-insensitively and cleans input
+        expect(normalizeCategoryList([" food ", "FOOD", "Pet   Care", "", 42, null])).toEqual([
+            "food",
+            "Pet Care",
+        ]);
+    });
+
+    it("respects Refund and Subscription category toggles independently for normalized and essential EF", () => {
+        const now = new Date(2026, 11, 15, 12, 0, 0);
+        const slices = buildRollingMonthSlices(now, 6);
+        const day = new Date(slices[5].start.getTime() + 3 * 24 * 60 * 60 * 1000);
+
+        const txs: EfTransactionInput[] = [
+            {
+                id: "groc-1",
+                amount: 4000,
+                merchant: "Blinkit",
+                timestamp: day,
+                type: "DEBIT",
+                transactionType: "DEBIT",
+                category: { name: "Groceries" },
+            },
+            {
+                id: "ref-1",
+                amount: 4000,
+                merchant: "Blinkit",
+                timestamp: new Date(day.getTime() + 2 * 24 * 60 * 60 * 1000),
+                type: "REFUND",
+                transactionType: "REFUND",
+                category: { name: "Refund" },
+            },
+        ];
+        const subs = [{ id: "sub-1", merchant: "Netflix", amount: 500, interval: "monthly", active: true }];
+
+        // Refund disabled in normalized -> debit stays 4000; Subscription excluded from essential only
+        const refundDisabled = computeEfBurnFromData({
+            transactions: txs,
+            earliestTxDate: slices[5].start,
+            subscriptions: subs,
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            burnConfig: {
+                normalizedCategories: ["Groceries", "Subscription"],
+                essentialCategories: ["Groceries"],
+                customized: true,
+            },
+            now,
+        });
+        expect(refundDisabled.normalizedBurnRate).toBe(4500);
+        expect(refundDisabled.essentialMonthlyBurnRate).toBe(4000);
+
+        // Refund enabled in normalized only (not essential) + Subscription removed from normalized
+        const refundNormOnly = computeEfBurnFromData({
+            transactions: txs,
+            earliestTxDate: slices[5].start,
+            subscriptions: subs,
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            burnConfig: {
+                normalizedCategories: ["Groceries", "Refund"],
+                essentialCategories: ["Groceries"],
+                customized: true,
+            },
+            now,
+        });
+        expect(refundNormOnly.normalizedBurnRate).toBe(0);
+        expect(refundNormOnly.essentialMonthlyBurnRate).toBe(4000);
     });
 });
