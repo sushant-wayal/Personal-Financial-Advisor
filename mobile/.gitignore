@@ -41,3 +41,6 @@ example
 # generated native folders
 /ios
 /android
+
+# Firebase Admin SDK service account private keys (never commit)
+*-firebase-adminsdk-*.json

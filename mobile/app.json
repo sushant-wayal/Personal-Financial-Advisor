@@ -28,7 +28,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.sushant_wayal.north"
+      "package": "com.sushant_wayal.north",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "static",
