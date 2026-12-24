@@ -1,49 +1,43 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
-import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { API_BASE_URL } from "../lib/apiBaseUrl";
-import { useAlert } from "../providers/AlertProvider";
-import { SettingsSkeleton } from "../components/LoadingSkeleton";
+import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
+import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { apiUrl } from "../lib/apiBaseUrl";
 import { clearClientCache } from "../lib/clientCache";
-
-function apiUrl(path: string) {
-  return `${API_BASE_URL}${path}`;
-}
-
-const fs = (size: number) => Math.round(size * 0.9 * 10) / 10;
-
-function normalizeSender(value: string) {
-  return value.trim().toLowerCase();
-}
+import { useTheme } from "../providers/ThemeProvider";
+import { useAlert } from "../providers/AlertProvider";
+import { NorthHeader } from "../components/NorthHeader";
+import { TonalCard, useToast } from "../components/ui/NorthPrimitives";
+import { SettingsSkeleton } from "../components/ui/NorthSkeletons";
 
 export default function SendersSettingsScreen() {
   const router = useRouter();
+  const { colors } = useTheme();
+  const { showToast } = useToast();
+  const { showError, showWarning } = useAlert();
+
+  const [senders, setSenders] = useState<string[]>([]);
+  const [newSender, setNewSender] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [senders, setSenders] = useState<string[]>([]);
-  const [newSender, setNewSender] = useState("");
+  const [syncing, setSyncing] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
       const res = await fetch(apiUrl("/api/gmail/senders"));
-      const data = await res.json();
-      if (res.ok && data.senders) {
-        setSenders(data.senders);
-      }
-    } catch (e: any) {
-      console.error("Failed to load senders", e);
+      const json = await res.json();
+      if (res.ok && Array.isArray(json?.senders)) setSenders(json.senders);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -51,33 +45,18 @@ export default function SendersSettingsScreen() {
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadData();
-    }, 0);
-
-    return () => clearTimeout(timer);
-  }, [loadData]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadData();
-  };
-
-  const { showWarning, showSuccess, showError } = useAlert();
+    void load();
+  }, [load]);
 
   const addSender = () => {
-    const s = normalizeSender(newSender);
-    if (!s) return;
-    if (senders.includes(s)) {
-      showWarning("Already Added", "This email address is already in your allowed list.");
+    const clean = newSender.trim().toLowerCase();
+    if (!clean) return;
+    if (senders.includes(clean)) {
+      showWarning("Already Added", "This sender is already in your allowed list.");
       return;
     }
-    setSenders((current) => [...current, s]);
+    setSenders((prev) => [...prev, clean]);
     setNewSender("");
-  };
-
-  const removeSender = (target: string) => {
-    setSenders((current) => current.filter((item) => item !== target));
   };
 
   const handleSave = async () => {
@@ -88,128 +67,127 @@ export default function SendersSettingsScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ senders }),
       });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to save senders");
-
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Failed to save senders");
       clearClientCache();
-      showSuccess("Senders Saved", "Allowed bank senders list updated successfully.");
-      loadData();
-    } catch (e: any) {
-      showError("Error", e.message || String(e));
+      showToast("Senders saved", "success");
+    } catch (e) {
+      showError("Save Failed", e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
   };
 
-  const [syncing, setSyncing] = useState(false);
-
-  const handleManualSync = async () => {
+  const handleSync = async () => {
     setSyncing(true);
     try {
-      const res = await fetch(apiUrl("/api/gmail/sync"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Sync failed");
-
+      const res = await fetch(apiUrl("/api/gmail/sync"), { method: "POST" });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Sync failed");
       clearClientCache();
-      const count = data.processed?.length ?? data.messageIds?.length ?? 0;
-      showSuccess("Sync Complete", `Successfully synced Gmail inbox. Processed ${count} recent messages.`);
-    } catch (e: any) {
-      showError("Sync Failed", e.message || String(e));
+      const count = json?.processed?.length ?? json?.messageIds?.length ?? 0;
+      showToast(`Synced ${count} messages`, "success");
+    } catch (e) {
+      showError("Sync Failed", e instanceof Error ? e.message : String(e));
     } finally {
       setSyncing(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar barStyle="light-content" backgroundColor="#131313" />
-
-      {/* Top Bar Navigation */}
-      <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <MaterialIcons name="chevron-left" size={24} color="#ffffff" />
-          <Text style={styles.backButtonText}>PROFILE</Text>
-        </Pressable>
-      </View>
-
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+      <NorthHeader title="Gmail Senders" showBack onBack={() => router.back()} showAsk={false} />
       {loading ? (
         <SettingsSkeleton />
       ) : (
         <KeyboardAwareScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#ffffff" />}
-          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           enableOnAndroid
-          extraScrollHeight={24}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load();
+              }}
+              tintColor={colors.accent}
+            />
+          }
         >
-          <View style={styles.headerBlock}>
-            <Text style={styles.eyebrow}>Bank & Depository Alert Integration</Text>
-            <Text style={styles.screenTitle}>Gmail Senders</Text>
-            <Text style={styles.screenSub}>
-              Authorized email addresses for auto-parsing bank notifications, mutual funds, and depository transaction alerts.
+          <TonalCard style={styles.card}>
+            <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 12, lineHeight: 18 }}>
+              Authorized email addresses for bank, mutual fund, and depository alert auto-parsing.
             </Text>
-          </View>
+            <Pressable
+              disabled={syncing}
+              onPress={() => void handleSync()}
+              style={[styles.secBtn, { backgroundColor: colors.bgElevated }]}
+            >
+              {syncing ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Text style={{ color: colors.accent, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }}>
+                  Sync Gmail Now
+                </Text>
+              )}
+            </Pressable>
+          </TonalCard>
 
-          {/* Quick Manual Sync Action Card */}
-          <View style={styles.syncCard}>
-            <View style={styles.syncLeft}>
-              <MaterialIcons name="sync" size={24} color="#818cf8" />
-              <View style={styles.syncCopy}>
-                <Text style={styles.syncTitle}>On-Demand Gmail Sync</Text>
-                <Text style={styles.syncSub}>Scan recent bank & mutual fund emails immediately.</Text>
-              </View>
-            </View>
-            <Pressable onPress={handleManualSync} disabled={syncing} style={[styles.syncBtn, syncing && styles.syncBtnDisabled]}>
-              <Text style={styles.syncBtnText}>{syncing ? "Syncing..." : "Sync Now"}</Text>
+          <View style={styles.addRow}>
+            <TextInput
+              value={newSender}
+              onChangeText={setNewSender}
+              placeholder="alerts@bank.com"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              style={[styles.input, { backgroundColor: colors.bgSurface, color: colors.textPrimary }]}
+            />
+            <Pressable onPress={addSender} style={[styles.addBtn, { backgroundColor: colors.ctaBg }]}>
+              <Feather name="plus" size={18} color={colors.ctaText} />
             </Pressable>
           </View>
 
-          <View style={styles.panelCard}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.sectionKicker}>Allowed Bank Email Addresses</Text>
-              <Text style={styles.sectionSubtext}>
-                Central depositories (CDSL, NSDL, CAMS, KFintech) are auto-approved by default. Add custom bank emails below.
+          <TonalCard style={styles.listCard}>
+            {senders.length === 0 ? (
+              <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 12, padding: 18, textAlign: "center" }}>
+                No senders added yet.
               </Text>
-            </View>
-
-            <View style={styles.senderChips}>
-              {senders.map((sender) => (
-                <View key={sender} style={styles.senderChip}>
-                  <Text style={styles.senderChipText} numberOfLines={1}>{sender}</Text>
-                  <Pressable onPress={() => removeSender(sender)}>
-                    <MaterialIcons name="close" size={16} color="#8e9192" />
+            ) : (
+              senders.map((email, idx) => (
+                <View
+                  key={email}
+                  style={[
+                    styles.row,
+                    idx < senders.length - 1
+                      ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider }
+                      : null,
+                  ]}
+                >
+                  <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 13, flex: 1 }} numberOfLines={1}>
+                    {email}
+                  </Text>
+                  <Pressable onPress={() => setSenders((p) => p.filter((x) => x !== email))} style={{ padding: 4 }}>
+                    <Feather name="x" size={16} color={colors.neg} />
                   </Pressable>
                 </View>
-              ))}
-              {!senders.length ? <Text style={styles.mutedText}>No custom bank senders added yet.</Text> : null}
-            </View>
+              ))
+            )}
+          </TonalCard>
 
-            <View style={styles.addSenderRow}>
-              <TextInput
-                value={newSender}
-                onChangeText={setNewSender}
-                placeholder="alerts@yourbank.com"
-                placeholderTextColor="#5f6368"
-                autoCapitalize="none"
-                keyboardType="email-address"
-                style={styles.senderInput}
-              />
-              <Pressable onPress={addSender} style={styles.addBtn}>
-                <MaterialIcons name="add" size={20} color="#ffffff" />
-                <Text style={styles.addBtnText}>Add</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {/* Save Action Button */}
-          <Pressable onPress={handleSave} disabled={saving} style={[styles.saveBtn, saving && styles.saveBtnDisabled]}>
-            <Text style={styles.saveBtnText}>{saving ? "Saving Senders..." : "Save Gmail Senders"}</Text>
+          <Pressable
+            disabled={saving}
+            onPress={() => void handleSave()}
+            style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
+          >
+            {saving ? (
+              <ActivityIndicator size="small" color={colors.ctaText} />
+            ) : (
+              <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
+                Save Senders
+              </Text>
+            )}
           </Pressable>
         </KeyboardAwareScrollView>
       )}
@@ -218,120 +196,15 @@ export default function SendersSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#131313" },
-  topBar: {
-    height: 80,
-    paddingHorizontal: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.20)",
-    backgroundColor: "rgba(19,19,19,0.94)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  backButton: { flexDirection: "row", alignItems: "center", gap: 4 },
-  backButtonText: { color: "#ffffff", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.4, fontWeight: "700" },
-  scroll: { flex: 1 },
-  scrollContent: { padding: 24, paddingBottom: 160, gap: 24 },
-  headerBlock: { gap: 6 },
-  eyebrow: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(10), letterSpacing: 1.6, textTransform: "uppercase", fontWeight: "700" },
-  screenTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(30), lineHeight: 38, fontWeight: "700" },
-  screenSub: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(13), lineHeight: 19 },
-  panelCard: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(68,71,72,0.35)", backgroundColor: "#0e0e0e", padding: 22, gap: 16 },
-  cardHeader: { gap: 4 },
-  sectionKicker: { color: "#818cf8", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.6, textTransform: "uppercase", fontWeight: "700" },
-  sectionSubtext: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  senderChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  senderChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.40)",
-    backgroundColor: "#171819",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  senderChipText: { color: "#ffffff", fontFamily: "JetBrains Mono", fontSize: fs(12) },
-  mutedText: { color: "#5f6368", fontFamily: "Inter", fontSize: fs(13) },
-  addSenderRow: { flexDirection: "row", gap: 8, marginTop: 4 },
-  senderInput: {
-    flex: 1,
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.40)",
-    backgroundColor: "#171819",
-    color: "#ffffff",
-    fontFamily: "Inter",
-    fontSize: fs(14),
-    paddingHorizontal: 14,
-  },
-  addBtn: {
-    height: 46,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: "#818cf8",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  addBtnText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700" },
-  saveBtn: {
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: "#818cf8",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveBtnDisabled: { opacity: 0.5 },
-  saveBtnText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(15), fontWeight: "700" },
-  syncCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#0e0e0e",
-    borderWidth: 1,
-    borderColor: "rgba(129,140,248,0.3)",
-    borderRadius: 16,
-    padding: 18,
-    gap: 12,
-  },
-  syncLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    flex: 1,
-  },
-  syncCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  syncTitle: {
-    color: "#ffffff",
-    fontFamily: "Hanken Grotesk",
-    fontSize: fs(15),
-    fontWeight: "700",
-  },
-  syncSub: {
-    color: "#8e9192",
-    fontFamily: "Inter",
-    fontSize: fs(12),
-  },
-  syncBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: "#818cf8",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  syncBtnDisabled: { opacity: 0.5 },
-  syncBtnText: {
-    color: "#ffffff",
-    fontFamily: "Hanken Grotesk",
-    fontSize: fs(13),
-    fontWeight: "700",
-  },
+  safe: { flex: 1 },
+  loader: { flex: 1, alignItems: "center", justifyContent: "center" },
+  content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40, gap: 14 },
+  card: { padding: 18, gap: 12 },
+  addRow: { flexDirection: "row", gap: 8 },
+  input: { flex: 1, height: 46, borderRadius: 23, paddingHorizontal: 16, fontFamily: "Inter", fontSize: 13 },
+  addBtn: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  listCard: { overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 14, gap: 10 },
+  secBtn: { height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  primaryBtn: { height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
 });

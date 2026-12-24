@@ -1,108 +1,91 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   RefreshControl,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
-import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { API_BASE_URL } from "../lib/apiBaseUrl";
-import { formatCurrencyAmount, useCurrency } from "../providers/CurrencyProvider";
-import { useAlert } from "../providers/AlertProvider";
-import { SettingsSkeleton } from "../components/LoadingSkeleton";
+import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
+import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { apiUrl } from "../lib/apiBaseUrl";
 import { clearClientCache } from "../lib/clientCache";
+import { formatCurrencyAmount, useCurrency } from "../providers/CurrencyProvider";
+import { useTheme } from "../providers/ThemeProvider";
+import { useAlert } from "../providers/AlertProvider";
+import { NorthHeader } from "../components/NorthHeader";
+import { TonalCard, TonalSub, useToast } from "../components/ui/NorthPrimitives";
+import { SettingsSkeleton } from "../components/ui/NorthSkeletons";
 
-type Profile = {
-  emergencyFundMonths?: number | null;
-  efStrategy?: string | null;
-};
-
-type EmergencyFundData = {
+type Profile = { emergencyFundMonths?: number | null; efStrategy?: string | null };
+type EfStatus = {
   targetMonths: number;
   avgMonthlyExpenses: number;
   targetAmount: number;
   savedAmount: number;
   availableBalance?: number;
   progressPct: number;
-  isComplete: boolean;
-  tier?: number;
   efMonthlyDrip?: number;
   availableGoalCapacity?: number;
-  efBreakdown?: {
-    essentialMonthlyBurnRate?: number;
-  };
+  efBreakdown?: { essentialMonthlyBurnRate?: number };
 };
 
-type EfBurnConfigResponse = {
-  ok?: boolean;
-  config?: {
-    normalizedCategories: string[];
-    essentialCategories: string[];
-  };
-  availableCategories?: string[];
-  emergencyFund?: EmergencyFundData;
-  error?: string;
-};
+const STRATEGIES = [
+  { id: "BALANCED", label: "Balanced", hint: "70/30" },
+  { id: "AGGRESSIVE_EF", label: "Aggressive", hint: "85/15" },
+  { id: "ACCELERATED_GOALS", label: "Accelerated", hint: "50/50" },
+  { id: "STRICT", label: "Strict", hint: "100/0" },
+];
 
-function normalizeCategory(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
-}
-
-function categoryKey(value: string): string {
-  return normalizeCategory(value).toLowerCase();
-}
-
-function apiUrl(path: string) {
-  return `${API_BASE_URL}${path}`;
-}
-
-const fs = (size: number) => Math.round(size * 0.9 * 10) / 10;
+const normalizeCat = (v: string) => v.trim().replace(/\s+/g, " ");
+const catKey = (v: string) => normalizeCat(v).toLowerCase();
 
 export default function EFSettingsScreen() {
-  useCurrency();
   const router = useRouter();
+  const { colors } = useTheme();
+  const { currencyCode } = useCurrency();
+  const { showToast } = useToast();
+  const { showError } = useAlert();
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [savingCategories, setSavingCategories] = useState(false);
-  const [profile, setProfile] = useState<Profile>({});
-  const [efStatus, setEfStatus] = useState<EmergencyFundData | null>(null);
-  const [availableCategories, setAvailableCategories] = useState<string[]>([]);
-  const [defaultCategories, setDefaultCategories] = useState<string[]>([]);
-  const [normalizedCategories, setNormalizedCategories] = useState<string[]>([]);
-  const [essentialCategories, setEssentialCategories] = useState<string[]>([]);
-  const [customCategory, setCustomCategory] = useState("");
+  const [savingCats, setSavingCats] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const [monthsText, setMonthsText] = useState("");
+  const [strategy, setStrategy] = useState("");
+  const [efStatus, setEfStatus] = useState<EfStatus | null>(null);
+  const [availableCats, setAvailableCats] = useState<string[]>([]);
+  const [defaultCats, setDefaultCats] = useState<string[]>([]);
+  const [normCats, setNormCats] = useState<string[]>([]);
+  const [essCats, setEssCats] = useState<string[]>([]);
+  const [customCat, setCustomCat] = useState("");
+
+  const load = useCallback(async () => {
     try {
-      const [resEf, resCfg] = await Promise.all([
+      const [efRes, cfgRes] = await Promise.all([
         fetch(apiUrl("/api/emergency-fund")),
         fetch(apiUrl("/api/emergency-fund/config")),
       ]);
-      const dataEf = await resEf.json();
-      const dataCfg = (await resCfg.json()) as EfBurnConfigResponse;
-
-      if (dataEf.ok) {
-        setEfStatus(dataEf);
-        if (dataEf.profile) {
-          setProfile(dataEf.profile);
-        }
+      const efJson = await efRes.json();
+      const cfgJson = await cfgRes.json();
+      if (efJson.ok) {
+        setEfStatus(efJson);
+        const p = efJson.profile as Profile | undefined;
+        if (p?.emergencyFundMonths) setMonthsText(String(p.emergencyFundMonths));
+        if (p?.efStrategy) setStrategy(p.efStrategy);
       }
-      if (dataCfg.ok && dataCfg.config) {
-        const cats = dataCfg.availableCategories ?? [];
-        setAvailableCategories(cats);
-        setDefaultCategories(cats);
-        setNormalizedCategories(dataCfg.config.normalizedCategories);
-        setEssentialCategories(dataCfg.config.essentialCategories);
+      if (cfgJson.ok && cfgJson.config) {
+        const cats = cfgJson.availableCategories ?? [];
+        setAvailableCats(cats);
+        setDefaultCats(cats);
+        setNormCats(cfgJson.config.normalizedCategories ?? []);
+        setEssCats(cfgJson.config.essentialCategories ?? []);
       }
-    } catch (e: unknown) {
-      console.error("Failed to load EF settings", e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -110,319 +93,264 @@ export default function EFSettingsScreen() {
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadData();
-    }, 0);
+    void load();
+  }, [load]);
 
-    return () => clearTimeout(timer);
-  }, [loadData]);
+  const normSet = new Set(normCats.map(catKey));
+  const essSet = new Set(essCats.map(catKey));
+  const defSet = new Set(defaultCats.map(catKey));
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadData();
-  };
-
-  const updateProfile = (patch: Partial<Profile>) => {
-    setProfile((current) => ({ ...current, ...patch }));
-  };
-
-  const { showSuccess, showError } = useAlert();
-
-  const normalizedKeySet = new Set(normalizedCategories.map(categoryKey));
-  const essentialKeySet = new Set(essentialCategories.map(categoryKey));
-  const defaultKeySet = new Set(defaultCategories.map(categoryKey));
-
-  const toggleNormalizedCategory = (category: string) => {
-    const key = categoryKey(category);
-    if (normalizedKeySet.has(key)) {
-      setNormalizedCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
-      setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+  const toggleNorm = (cat: string) => {
+    const k = catKey(cat);
+    if (normSet.has(k)) {
+      setNormCats((p) => p.filter((c) => catKey(c) !== k));
+      setEssCats((p) => p.filter((c) => catKey(c) !== k));
     } else {
-      setNormalizedCategories((prev) => [...prev, category]);
+      setNormCats((p) => [...p, cat]);
     }
   };
 
-  const toggleEssentialCategory = (category: string) => {
-    const key = categoryKey(category);
-    if (essentialKeySet.has(key)) {
-      setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+  const toggleEss = (cat: string) => {
+    const k = catKey(cat);
+    if (essSet.has(k)) {
+      setEssCats((p) => p.filter((c) => catKey(c) !== k));
     } else {
-      setEssentialCategories((prev) => [...prev, category]);
-      if (!normalizedKeySet.has(key)) {
-        setNormalizedCategories((prev) => [...prev, category]);
-      }
+      setEssCats((p) => [...p, cat]);
+      if (!normSet.has(k)) setNormCats((p) => [...p, cat]);
     }
   };
 
-  const handleAddCustomCategory = () => {
-    const cleaned = normalizeCategory(customCategory);
-    const key = categoryKey(cleaned);
+  const addCustom = () => {
+    const cleaned = normalizeCat(customCat);
+    const k = catKey(cleaned);
     if (!cleaned) return;
-    if (!availableCategories.some((c) => categoryKey(c) === key)) {
-      setAvailableCategories((prev) => [...prev, cleaned]);
-    }
-    if (!normalizedKeySet.has(key)) {
-      setNormalizedCategories((prev) => [...prev, cleaned]);
-    }
-    setCustomCategory("");
+    if (!availableCats.some((c) => catKey(c) === k)) setAvailableCats((p) => [...p, cleaned]);
+    if (!normSet.has(k)) setNormCats((p) => [...p, cleaned]);
+    setCustomCat("");
   };
 
-  const handleRemoveCustomCategory = (category: string) => {
-    const key = categoryKey(category);
-    setAvailableCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
-    setNormalizedCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
-    setEssentialCategories((prev) => prev.filter((c) => categoryKey(c) !== key));
+  const saveProfileConfig = async () => {
+    const parsedMonths = parseInt(monthsText, 10);
+    if (!Number.isInteger(parsedMonths) || parsedMonths < 3) {
+      showError("Invalid Target", "Enter an integer coverage target of at least 3 months.");
+      return;
+    }
+    if (!strategy) {
+      showError("Select Strategy", "Choose an allocation strategy before saving.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(apiUrl("/api/profile"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emergencyFundMonths: parsedMonths, efStrategy: strategy }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.ok === false) throw new Error(json?.error || "Save failed");
+      clearClientCache();
+      showToast("Emergency reserve saved", "success");
+      void load();
+    } catch (e) {
+      showError("Save Failed", e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const persistBurnCategories = async (
-    body: { reset: true } | { normalizedCategories: string[]; essentialCategories: string[] },
-  ) => {
-    setSavingCategories(true);
+  const persistCategories = async (body: { reset: true } | { normalizedCategories: string[]; essentialCategories: string[] }) => {
+    setSavingCats(true);
     try {
       const res = await fetch(apiUrl("/api/emergency-fund/config"), {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const payload = (await res.json()) as EfBurnConfigResponse;
-      if (!res.ok || !payload.ok || !payload.config) {
-        throw new Error(payload.error || "Failed to save burn rate categories");
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok) throw new Error(json?.error || "Failed to save categories");
+      if (json.availableCategories) setAvailableCats(json.availableCategories);
+      if (json.config) {
+        setNormCats(json.config.normalizedCategories ?? []);
+        setEssCats(json.config.essentialCategories ?? []);
       }
-      if (payload.availableCategories) setAvailableCategories(payload.availableCategories);
-      setNormalizedCategories(payload.config.normalizedCategories);
-      setEssentialCategories(payload.config.essentialCategories);
-      if (payload.emergencyFund) setEfStatus(payload.emergencyFund);
+      if (json.emergencyFund) setEfStatus(json.emergencyFund);
       clearClientCache();
-      showSuccess(
-        "Burn Categories Updated",
-        "reset" in body ? "Reset to default categories." : "Normalized and Essential EF categories saved.",
-      );
-    } catch (e: unknown) {
-      showError("Error", e instanceof Error ? e.message : String(e));
+      showToast("reset" in body ? "Categories reset" : "Burn categories saved", "success");
+    } catch (e) {
+      showError("Save Failed", e instanceof Error ? e.message : String(e));
     } finally {
-      setSavingCategories(false);
-    }
-  };
-
-  const handleSave = async () => {
-    setSaving(true);
-    try {
-      const res = await fetch(apiUrl("/api/profile"), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...profile,
-          emergencyFundMonths: Math.max(3, Number(profile.emergencyFundMonths ?? 6)),
-          efStrategy: profile.efStrategy || "BALANCED",
-        }),
-      });
-
-      const payload = await res.json();
-      if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to save EF settings");
-
-      clearClientCache();
-      showSuccess("Emergency Reserve Saved", "Emergency Fund coverage target and strategy updated.");
-      loadData();
-    } catch (e: any) {
-      showError("Error", e.message || String(e));
-    } finally {
-      setSaving(false);
+      setSavingCats(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar barStyle="light-content" backgroundColor="#131313" />
-
-      {/* Top Bar Navigation */}
-      <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <MaterialIcons name="chevron-left" size={24} color="#ffffff" />
-          <Text style={styles.backButtonText}>PROFILE</Text>
-        </Pressable>
-      </View>
-
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+      <NorthHeader title="Emergency Fund" showBack onBack={() => router.back()} showAsk={false} />
       {loading ? (
         <SettingsSkeleton />
       ) : (
         <KeyboardAwareScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#ffffff" />}
+          contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           enableOnAndroid
-          extraScrollHeight={24}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                void load();
+              }}
+              tintColor={colors.accent}
+            />
+          }
         >
-          <View style={styles.headerBlock}>
-            <Text style={styles.eyebrow}>Emergency Safety Coverage</Text>
-            <Text style={styles.screenTitle}>Emergency Fund Settings</Text>
-            <Text style={styles.screenSub}>
-              Configure safety reserve target months and capital allocation splits between emergency fund and financial goals.
-            </Text>
-          </View>
-
-          {/* Emergency Reserve & Strategy Section */}
-          <View style={styles.panelCard}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.sectionKicker}>Reserve Target & Strategy</Text>
-              <Text style={styles.sectionSubtext}>Safety coverage and capital allocation split.</Text>
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Coverage Target (Months, Min 3)</Text>
-              <TextInput
-                style={styles.input}
-                value={String(profile.emergencyFundMonths ?? 6)}
-                placeholder="6"
-                placeholderTextColor="#5f6368"
-                keyboardType="numeric"
-                onChangeText={(v) => updateProfile({ emergencyFundMonths: Math.max(3, Number(v || 0)) })}
-              />
-            </View>
-
-            <View style={{ gap: 10 }}>
-              <Text style={styles.smallLabel}>Allocation Strategy</Text>
-              <View style={styles.segmentGrid}>
-                {[
-                  { id: "BALANCED", label: "Balanced" },
-                  { id: "AGGRESSIVE_EF", label: "Aggressive" },
-                  { id: "ACCELERATED_GOALS", label: "Accelerated" },
-                  { id: "STRICT", label: "Strict" },
-                ].map((tab) => {
-                  const active = (profile.efStrategy || "BALANCED") === tab.id;
-                  return (
-                    <Pressable
-                      key={tab.id}
-                      onPress={() => updateProfile({ efStrategy: tab.id })}
-                      style={[styles.segmentButton, active ? styles.segmentActive : styles.segmentInactive]}
-                    >
-                      <Text style={[styles.segmentText, active && { color: "#ffffff", fontWeight: "700" }]}>
-                        {tab.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
+          <TonalCard style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View>
+                <Text style={[styles.title, { color: colors.textPrimary }]}>Coverage Target</Text>
+                <Text style={[styles.meta, { color: colors.textMuted }]}>Minimum 3 months</Text>
               </View>
-              <Text style={styles.splitHint}>
-                {profile.efStrategy === "AGGRESSIVE_EF" && "85% EF • 15% Goals"}
-                {profile.efStrategy === "ACCELERATED_GOALS" && "50% EF • 50% Goals"}
-                {profile.efStrategy === "STRICT" && "100% EF • 0% Goals"}
-                {(!profile.efStrategy || profile.efStrategy === "BALANCED") && "70% EF • 30% Goals"}
-              </Text>
+              <View style={styles.unitRow}>
+                <TextInput
+                  value={monthsText}
+                  onChangeText={setMonthsText}
+                  keyboardType="number-pad"
+                  style={[styles.numInput, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+                />
+                <Text style={[styles.meta, { color: colors.textMuted }]}>mo</Text>
+              </View>
             </View>
 
-            {efStatus && (
-              <View style={styles.metricsList}>
-                <View style={styles.metricRow}>
-                  <Text style={styles.metricLabel}>Normalized Burn (EF Basis)</Text>
-                  <Text style={styles.metricValue}>{formatCurrencyAmount(efStatus.avgMonthlyExpenses, "INR")}</Text>
-                </View>
-                {efStatus.efBreakdown?.essentialMonthlyBurnRate !== undefined && (
-                  <View style={styles.metricRow}>
-                    <Text style={styles.metricLabel}>Essential Burn (Reference)</Text>
-                    <Text style={styles.metricGreen}>
-                      {formatCurrencyAmount(efStatus.efBreakdown.essentialMonthlyBurnRate, "INR")}
+            <Text style={[styles.label, { color: colors.textMuted }]}>Allocation Strategy (EF / Goals)</Text>
+            <View style={styles.stratGrid}>
+              {STRATEGIES.map((s) => {
+                const active = strategy === s.id;
+                return (
+                  <Pressable
+                    key={s.id}
+                    onPress={() => setStrategy(s.id)}
+                    style={[
+                      styles.stratPill,
+                      { backgroundColor: active ? colors.accentContainer : colors.bgElevated },
+                    ]}
+                  >
+                    <Text style={[styles.stratLabel, { color: active ? colors.accentContainerText : colors.textPrimary }]}>
+                      {s.label}
                     </Text>
-                  </View>
-                )}
-                <View style={styles.metricRow}>
-                  <Text style={styles.metricLabel}>Target Reserve ({profile.emergencyFundMonths ?? 6} mo)</Text>
-                  <Text style={styles.metricTarget}>{formatCurrencyAmount(efStatus.targetAmount, "INR")}</Text>
-                </View>
-                <View style={styles.metricRow}>
-                  <Text style={styles.metricLabel}>EF Reserved Cash</Text>
-                  <Text style={styles.metricValue}>{formatCurrencyAmount(efStatus.savedAmount, "INR")}</Text>
-                </View>
-                <View style={styles.metricRow}>
-                  <Text style={styles.metricLabel}>Goals Pool</Text>
-                  <Text style={styles.metricGreen}>{formatCurrencyAmount(efStatus.availableBalance ?? 0, "INR")}</Text>
-                </View>
+                    <Text style={[styles.stratHint, { color: active ? colors.accentContainerText : colors.textMuted }]}>
+                      {s.hint}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-                <View style={styles.progressContainer}>
-                  <View style={styles.progressHeader}>
-                    <Text style={styles.metricLabel}>EF Funding Level (Tier {efStatus.tier ?? 2})</Text>
-                    <Text style={styles.progressPctText}>{efStatus.progressPct.toFixed(1)}%</Text>
-                  </View>
-                  <View style={styles.progressBarBg}>
-                    <View
-                      style={[
-                        styles.progressBarFill,
-                        {
-                          width: `${Math.min(100, efStatus.progressPct)}%`,
-                          backgroundColor: efStatus.isComplete ? "#34d399" : "#fbbf24",
-                        },
-                      ]}
-                    />
-                  </View>
+            {efStatus ? (
+              <TonalSub style={{ padding: 12, gap: 6 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.meta, { color: colors.textMuted }]}>Normalized burn</Text>
+                  <Text style={[styles.kvVal, { color: colors.textPrimary }]}>
+                    {formatCurrencyAmount(efStatus.avgMonthlyExpenses, currencyCode)}
+                  </Text>
                 </View>
-              </View>
-            )}
-          </View>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.meta, { color: colors.textMuted }]}>Essential burn</Text>
+                  <Text style={[styles.kvVal, { color: colors.pos }]}>
+                    {formatCurrencyAmount(efStatus.efBreakdown?.essentialMonthlyBurnRate ?? 0, currencyCode)}
+                  </Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.meta, { color: colors.textMuted }]}>Target reserve</Text>
+                  <Text style={[styles.kvVal, { color: colors.accent }]}>
+                    {formatCurrencyAmount(efStatus.targetAmount, currencyCode)}
+                  </Text>
+                </View>
+              </TonalSub>
+            ) : null}
 
-          {/* Save Action Button */}
-          <Pressable onPress={handleSave} disabled={saving} style={[styles.saveBtn, saving && styles.saveBtnDisabled]}>
-            <Text style={styles.saveBtnText}>{saving ? "Saving Changes..." : "Save Emergency Fund Settings"}</Text>
-          </Pressable>
+            <Pressable
+              disabled={saving}
+              onPress={() => void saveProfileConfig()}
+              style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
+            >
+              {saving ? (
+                <ActivityIndicator size="small" color={colors.ctaText} />
+              ) : (
+                <Text style={[styles.primaryBtnText, { color: colors.ctaText }]}>Save Reserve Config</Text>
+              )}
+            </Pressable>
+          </TonalCard>
 
-          {/* Burn Rate Categories Card */}
-          <View style={styles.panelCard}>
-            <View style={styles.typeHeaderRow}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.sectionKicker}>Burn Rate Categories</Text>
-                <Text style={styles.sectionSubtext}>
-                  Choose which categories count toward Normalized EF and Essential EF. Enabling Essential also enables Normalized.
+          {/* Burn Rate Categories */}
+          <TonalCard style={styles.card}>
+            <View style={styles.rowBetween}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={[styles.title, { color: colors.textPrimary }]}>Burn Rate Categories</Text>
+                <Text style={[styles.meta, { color: colors.textMuted }]}>
+                  Enabling Essential also enables Normalized.
                 </Text>
               </View>
               <Pressable
-                disabled={savingCategories}
-                onPress={() => void persistBurnCategories({ reset: true })}
-                style={styles.resetBtn}
+                disabled={savingCats}
+                onPress={() => void persistCategories({ reset: true })}
+                style={[styles.resetPill, { backgroundColor: colors.bgElevated }]}
               >
-                <Text style={styles.resetBtnText}>Reset</Text>
+                <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 11, fontWeight: "600" }}>
+                  Reset
+                </Text>
               </Pressable>
             </View>
 
-            <View style={styles.typeTable}>
-              <View style={styles.typeTableHead}>
-                <Text style={[styles.typeHeadLabel, { flex: 1 }]}>CATEGORY</Text>
-                <Text style={[styles.typeHeadLabel, { width: 78, textAlign: "center" }]}>NORM</Text>
-                <Text style={[styles.typeHeadLabel, { width: 78, textAlign: "center" }]}>ESSENTIAL</Text>
-              </View>
-              {availableCategories.map((category) => {
-                const key = categoryKey(category);
-                const inNorm = normalizedKeySet.has(key);
-                const inEss = essentialKeySet.has(key);
-                const isCustom = !defaultKeySet.has(key);
+            <View style={styles.catHeader}>
+              <Text style={[styles.catHeadLabel, { color: colors.textMuted, flex: 1 }]}>Category</Text>
+              <Text style={[styles.catHeadLabel, { color: colors.textMuted, width: 72, textAlign: "center" }]}>Norm</Text>
+              <Text style={[styles.catHeadLabel, { color: colors.textMuted, width: 72, textAlign: "center" }]}>Ess</Text>
+            </View>
+
+            <View>
+              {availableCats.map((cat) => {
+                const k = catKey(cat);
+                const inNorm = normSet.has(k);
+                const inEss = essSet.has(k);
+                const isCustom = !defSet.has(k);
                 return (
-                  <View key={key} style={styles.typeRow}>
-                    <View style={styles.typeNameCell}>
-                      <Text style={styles.typeNameText} numberOfLines={1}>
-                        {category}
+                  <View key={k} style={[styles.catRow, { borderTopColor: colors.divider }]}>
+                    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 12 }} numberOfLines={1}>
+                        {cat}
                       </Text>
-                      {isCustom && (
+                      {isCustom ? (
                         <Pressable
-                          accessibilityLabel={`Remove ${category}`}
-                          onPress={() => handleRemoveCustomCategory(category)}
-                          style={styles.removeCustomBtn}
+                          onPress={() => {
+                            setAvailableCats((p) => p.filter((c) => catKey(c) !== k));
+                            setNormCats((p) => p.filter((c) => catKey(c) !== k));
+                            setEssCats((p) => p.filter((c) => catKey(c) !== k));
+                          }}
                         >
-                          <MaterialIcons name="close" size={14} color="#f87171" />
+                          <Feather name="x" size={14} color={colors.neg} />
                         </Pressable>
-                      )}
+                      ) : null}
                     </View>
                     <Pressable
-                      onPress={() => toggleNormalizedCategory(category)}
-                      style={[styles.typeToggle, inNorm ? styles.typeToggleNormOn : styles.typeToggleOff]}
+                      onPress={() => toggleNorm(cat)}
+                      style={[
+                        styles.togglePill,
+                        { backgroundColor: inNorm ? colors.warnSoft : colors.bgElevated },
+                      ]}
                     >
-                      <Text style={[styles.typeToggleText, inNorm && styles.typeToggleNormTextOn]}>
+                      <Text style={{ color: inNorm ? colors.warn : colors.textMuted, fontFamily: "Inter", fontSize: 10, fontWeight: "700" }}>
                         {inNorm ? "ON" : "OFF"}
                       </Text>
                     </Pressable>
                     <Pressable
-                      onPress={() => toggleEssentialCategory(category)}
-                      style={[styles.typeToggle, inEss ? styles.typeToggleEssOn : styles.typeToggleOff]}
+                      onPress={() => toggleEss(cat)}
+                      style={[
+                        styles.togglePill,
+                        { backgroundColor: inEss ? colors.posSoft : colors.bgElevated },
+                      ]}
                     >
-                      <Text style={[styles.typeToggleText, inEss && styles.typeToggleEssTextOn]}>
+                      <Text style={{ color: inEss ? colors.pos : colors.textMuted, fontFamily: "Inter", fontSize: 10, fontWeight: "700" }}>
                         {inEss ? "ON" : "OFF"}
                       </Text>
                     </Pressable>
@@ -431,31 +359,36 @@ export default function EFSettingsScreen() {
               })}
             </View>
 
-            <View style={styles.addTypeRow}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
               <TextInput
-                style={[styles.input, { flex: 1, height: 42 }]}
-                value={customCategory}
-                onChangeText={setCustomCategory}
-                placeholder="Add custom category (e.g. Pet Care)"
-                placeholderTextColor="#5f6368"
-                returnKeyType="done"
-                onSubmitEditing={handleAddCustomCategory}
+                value={customCat}
+                onChangeText={setCustomCat}
+                placeholder="Custom category..."
+                placeholderTextColor={colors.textMuted}
+                style={[styles.customInput, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
               />
-              <Pressable onPress={handleAddCustomCategory} style={styles.addTypeBtn}>
-                <Text style={styles.addTypeBtnText}>Add</Text>
+              <Pressable onPress={addCustom} style={[styles.addBtn, { backgroundColor: colors.bgElevated }]}>
+                <Text style={{ color: colors.accent, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>Add</Text>
               </Pressable>
             </View>
 
             <Pressable
-              disabled={savingCategories}
-              onPress={() => void persistBurnCategories({ normalizedCategories, essentialCategories })}
-              style={[styles.saveTypesBtn, savingCategories && styles.saveBtnDisabled]}
+              disabled={savingCats}
+              onPress={() =>
+                void persistCategories({
+                  normalizedCategories: normCats,
+                  essentialCategories: essCats,
+                })
+              }
+              style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
             >
-              <Text style={styles.saveTypesBtnText}>
-                {savingCategories ? "Saving Categories..." : "Save Burn Rate Categories"}
-              </Text>
+              {savingCats ? (
+                <ActivityIndicator size="small" color={colors.ctaText} />
+              ) : (
+                <Text style={[styles.primaryBtnText, { color: colors.ctaText }]}>Save Categories</Text>
+              )}
             </Pressable>
-          </View>
+          </TonalCard>
         </KeyboardAwareScrollView>
       )}
     </SafeAreaView>
@@ -463,142 +396,28 @@ export default function EFSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#131313" },
-  topBar: {
-    height: 80,
-    paddingHorizontal: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.20)",
-    backgroundColor: "rgba(19,19,19,0.94)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  backButton: { flexDirection: "row", alignItems: "center", gap: 4 },
-  backButtonText: { color: "#ffffff", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.4, fontWeight: "700" },
-  scroll: { flex: 1 },
-  scrollContent: { padding: 24, paddingBottom: 160, gap: 24 },
-  headerBlock: { gap: 6 },
-  eyebrow: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(10), letterSpacing: 1.6, textTransform: "uppercase", fontWeight: "700" },
-  screenTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(30), lineHeight: 38, fontWeight: "700" },
-  screenSub: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(13), lineHeight: 19 },
-  panelCard: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(68,71,72,0.35)", backgroundColor: "#0e0e0e", padding: 22, gap: 16 },
-  cardHeader: { gap: 4 },
-  sectionKicker: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.6, textTransform: "uppercase", fontWeight: "700" },
-  sectionSubtext: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  inputGroup: { gap: 6 },
-  inputLabel: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "600" },
-  input: {
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.40)",
-    backgroundColor: "#171819",
-    color: "#ffffff",
-    fontFamily: "Inter",
-    fontSize: fs(14),
-    paddingHorizontal: 14,
-  },
-  smallLabel: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "700" },
-  segmentGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  segmentButton: { flex: 1, minWidth: "45%", height: 38, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  segmentActive: { backgroundColor: "rgba(245, 158, 11, 0.2)", borderColor: "#fbbf24" },
-  segmentInactive: { backgroundColor: "#171819", borderColor: "rgba(68,71,72,0.35)" },
-  segmentText: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  splitHint: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "600" },
-  metricsList: { gap: 10, borderTopWidth: 1, borderTopColor: "rgba(68,71,72,0.20)", paddingTop: 14 },
-  metricRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  metricLabel: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  metricValue: { color: "#ffffff", fontFamily: "JetBrains Mono", fontSize: fs(13), fontWeight: "600" },
-  metricTarget: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(13), fontWeight: "700" },
-  metricGreen: { color: "#34d399", fontFamily: "JetBrains Mono", fontSize: fs(13), fontWeight: "600" },
-  progressContainer: { gap: 6, marginTop: 4 },
-  progressHeader: { flexDirection: "row", justifyContent: "space-between" },
-  progressPctText: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(12), fontWeight: "700" },
-  progressBarBg: { height: 8, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.08)", overflow: "hidden" },
-  progressBarFill: { height: "100%", borderRadius: 4 },
-  saveBtn: {
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: "#fbbf24",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveBtnDisabled: { opacity: 0.5 },
-  saveBtnText: { color: "#131313", fontFamily: "Hanken Grotesk", fontSize: fs(15), fontWeight: "700" },
-  typeHeaderRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  resetBtn: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.5)",
-    backgroundColor: "#171819",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  resetBtnText: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "600" },
-  typeTable: {
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.35)",
-    backgroundColor: "#171819",
-    overflow: "hidden",
-  },
-  typeTableHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.25)",
-    gap: 8,
-  },
-  typeHeadLabel: { color: "#8e9192", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
-  typeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.18)",
-    gap: 8,
-  },
-  typeNameCell: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
-  typeNameText: { color: "#e5e7eb", fontFamily: "JetBrains Mono", fontSize: fs(11), flexShrink: 1 },
-  removeCustomBtn: { padding: 2 },
-  typeToggle: {
-    width: 78,
-    height: 30,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  typeToggleOff: { backgroundColor: "#111213", borderColor: "rgba(68,71,72,0.35)" },
-  typeToggleNormOn: { backgroundColor: "rgba(245, 158, 11, 0.18)", borderColor: "#fbbf24" },
-  typeToggleEssOn: { backgroundColor: "rgba(52, 211, 153, 0.18)", borderColor: "#34d399" },
-  typeToggleText: { color: "#6b7280", fontFamily: "JetBrains Mono", fontSize: fs(10), fontWeight: "700" },
-  typeToggleNormTextOn: { color: "#fbbf24" },
-  typeToggleEssTextOn: { color: "#34d399" },
-  addTypeRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  addTypeBtn: {
-    height: 42,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(251, 191, 36, 0.45)",
-    backgroundColor: "rgba(251, 191, 36, 0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  addTypeBtnText: { color: "#fbbf24", fontFamily: "JetBrains Mono", fontSize: fs(12), fontWeight: "700" },
-  saveTypesBtn: {
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(251, 191, 36, 0.55)",
-    backgroundColor: "rgba(251, 191, 36, 0.16)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveTypesBtnText: { color: "#fbbf24", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700" },
+  safe: { flex: 1 },
+  loader: { flex: 1, alignItems: "center", justifyContent: "center" },
+  content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40, gap: 16 },
+  card: { padding: 18, gap: 14 },
+  title: { fontFamily: "Hanken Grotesk", fontSize: 15, fontWeight: "600" },
+  meta: { fontFamily: "Inter", fontSize: 11 },
+  label: { fontFamily: "Inter", fontSize: 11, fontWeight: "600" },
+  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  unitRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  numInput: { width: 64, height: 40, borderRadius: 12, textAlign: "center", fontFamily: "Inter", fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  stratGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  stratPill: { width: "48%", borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12, gap: 2 },
+  stratLabel: { fontFamily: "Inter", fontSize: 12, fontWeight: "600" },
+  stratHint: { fontFamily: "Inter", fontSize: 10, fontVariant: ["tabular-nums"] },
+  kvVal: { fontFamily: "Inter", fontSize: 12, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  primaryBtn: { height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  primaryBtnText: { fontFamily: "Inter", fontSize: 13, fontWeight: "700" },
+  resetPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
+  catHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingBottom: 4 },
+  catHeadLabel: { fontFamily: "Inter", fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
+  catRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth },
+  togglePill: { width: 72, paddingVertical: 6, borderRadius: 999, alignItems: "center" },
+  customInput: { flex: 1, height: 42, borderRadius: 14, paddingHorizontal: 12, fontFamily: "Inter", fontSize: 12 },
+  addBtn: { paddingHorizontal: 16, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center" },
 });

@@ -1,181 +1,146 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
-import { MaterialIcons } from "@expo/vector-icons";
+import React from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Feather } from "@expo/vector-icons";
 import { usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "../providers/ThemeProvider";
 
-type DockRoute = "/" | "/transactions" | "/goals" | "/settings";
+export type RootTabRoute = "/" | "/transactions" | "/goals" | "/wealth";
 
-type DockItem = {
-    route: DockRoute;
-    icon: React.ComponentProps<typeof MaterialIcons>["name"];
-    label: string;
+type NavItem = {
+  route: RootTabRoute;
+  label: string;
+  icon: React.ComponentProps<typeof Feather>["name"];
 };
 
-const DOCK_ITEMS: DockItem[] = [
-    { route: "/", icon: "dashboard", label: "Dashboard" },
-    { route: "/transactions", icon: "receipt-long", label: "Transactions" },
-    { route: "/goals", icon: "track-changes", label: "Goals" },
-    { route: "/settings", icon: "person", label: "Profile" },
+const NAV_ITEMS: NavItem[] = [
+  { route: "/", label: "Home", icon: "compass" },
+  { route: "/transactions", label: "Money", icon: "repeat" },
+  { route: "/goals", label: "Plan", icon: "target" },
+  { route: "/wealth", label: "Wealth", icon: "trending-up" },
 ];
 
-function activeRouteForPath(pathname: string): DockRoute | null {
-    if (pathname === "/" || pathname.startsWith("/networth") || pathname.startsWith("/budgets")) return "/";
-    if (pathname.startsWith("/transactions") || pathname.startsWith("/subscriptions") || pathname.startsWith("/insights")) return "/transactions";
-    if (pathname.startsWith("/goals") || pathname.startsWith("/simulation") || pathname.startsWith("/investments") || pathname.startsWith("/investment-history")) return "/goals";
-    if (pathname.startsWith("/settings")) return "/settings";
-    return null;
+export function rootTabForPath(pathname: string): RootTabRoute | null {
+  if (pathname === "/" || pathname.startsWith("/insights")) return "/";
+  if (pathname.startsWith("/transactions") || pathname.startsWith("/budgets") || pathname.startsWith("/subscriptions")) {
+    return "/transactions";
+  }
+  if (pathname.startsWith("/goals") || pathname.startsWith("/simulation")) return "/goals";
+  if (
+    pathname.startsWith("/wealth") ||
+    pathname.startsWith("/networth") ||
+    pathname.startsWith("/investments") ||
+    pathname.startsWith("/investment-history") ||
+    pathname.startsWith("/stock-intelligence") ||
+    pathname.startsWith("/ipo-intelligence")
+  ) {
+    return "/wealth";
+  }
+  return null;
 }
 
+const HIDE_NAV_PREFIXES = ["/settings", "/networth/add", "/networth/form", "/insights"];
+
 export default function FloatingBottomNav() {
-    const insets = useSafeAreaInsets();
-    const router = useRouter();
-    const pathname = usePathname();
-    const isAdvisorRoute = pathname.startsWith("/advisor");
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const pathname = usePathname();
+  const { colors } = useTheme();
 
-    const activeRoute = activeRouteForPath(pathname);
-    const [dockWidth, setDockWidth] = useState(0);
-    const [translateX] = useState(() => new Animated.Value(0));
-    const hasAnimated = useRef(false);
+  if (HIDE_NAV_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return null;
+  }
 
-    const activeIndex = useMemo(() => {
-        const index = DOCK_ITEMS.findIndex((item) => item.route === activeRoute);
-        return index < 0 ? 0 : index;
-    }, [activeRoute]);
+  const activeRoute = rootTabForPath(pathname);
 
-    const segmentWidth = useMemo(() => {
-        if (dockWidth <= 8) return 0;
-        return (dockWidth - 8) / DOCK_ITEMS.length;
-    }, [dockWidth]);
-
-    useEffect(() => {
-        if (!segmentWidth) return;
-
-        const targetX = activeIndex * segmentWidth;
-        if (!hasAnimated.current) {
-            translateX.setValue(targetX);
-            hasAnimated.current = true;
-            return;
-        }
-
-        Animated.timing(translateX, {
-            toValue: targetX,
-            duration: 260,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-        }).start();
-    }, [activeIndex, segmentWidth, translateX]);
-
-    if (isAdvisorRoute) {
-        return null;
-    }
-
-    return (
-        <View pointerEvents="box-none" style={[styles.outer, { bottom: Math.max(insets.bottom + 8, 14) }]}>
-            <View style={styles.dock} onLayout={(event) => setDockWidth(event.nativeEvent.layout.width)}>
-                {segmentWidth ? (
-                    <Animated.View
-                        pointerEvents="none"
-                        style={[
-                            styles.activeCapsule,
-                            {
-                                width: segmentWidth,
-                                transform: [{ translateX }],
-                            },
-                        ]}
-                    />
-                ) : null}
-
-                {DOCK_ITEMS.map((item) => {
-                    const active = item.route === activeRoute;
-
-                    return (
-                        <View key={item.route} style={styles.segment}>
-                            <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={item.label}
-                                onPress={() => {
-                                    if (item.route !== activeRoute) {
-                                        router.push(item.route);
-                                    }
-                                }}
-                                style={({ pressed }) => [styles.button, active ? styles.buttonActive : null, pressed ? styles.buttonPressed : null]}
-                            >
-                                <MaterialIcons
-                                    name={item.icon}
-                                    size={24}
-                                    color={active ? "#4ADE80" : "#9ca3af"}
-                                    style={active ? styles.activeIconGlow : undefined}
-                                />
-                            </Pressable>
-                        </View>
-                    );
-                })}
+  return (
+    <View
+      style={[
+        styles.bar,
+        {
+          backgroundColor: colors.bgNav,
+          borderTopColor: colors.divider,
+          paddingBottom: Math.max(insets.bottom, 12),
+        },
+      ]}
+    >
+      {NAV_ITEMS.map((item) => {
+        const active = item.route === activeRoute;
+        return (
+          <Pressable
+            key={item.route}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={item.label}
+            onPress={() => {
+              if (pathname !== item.route) {
+                router.replace(item.route);
+              }
+            }}
+            style={styles.item}
+          >
+            <View
+              style={[
+                styles.pill,
+                {
+                  backgroundColor: active ? colors.accentContainer : "transparent",
+                },
+              ]}
+            >
+              <Feather
+                name={item.icon}
+                size={19}
+                color={active ? colors.accentContainerText : colors.textMuted}
+              />
             </View>
-        </View>
-    );
+            <Text
+              style={[
+                styles.label,
+                {
+                  color: active ? colors.textPrimary : colors.textMuted,
+                  fontWeight: active ? "600" : "500",
+                },
+              ]}
+            >
+              {item.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-    outer: {
-        position: "absolute",
-        left: 0,
-        right: 0,
-        zIndex: 70,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingHorizontal: 16,
-    },
-    dock: {
-        width: "100%",
-        maxWidth: 420,
-        borderRadius: 36,
-        borderWidth: 1,
-        borderColor: "rgba(255,255,255,0.10)",
-        backgroundColor: "#000000",
-        padding: 4,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        shadowColor: "#000000",
-        shadowOpacity: 0.6,
-        shadowRadius: 14,
-        shadowOffset: { width: 0, height: 8 },
-        elevation: 10,
-    },
-    segment: {
-        flex: 1,
-        position: "relative",
-        alignItems: "center",
-        justifyContent: "center",
-    },
-    activeCapsule: {
-        position: "absolute",
-        top: 4,
-        bottom: 4,
-        left: 4,
-        borderRadius: 32,
-        backgroundColor: "rgba(48,48,48,0.70)",
-        borderBottomWidth: 1,
-        borderBottomColor: "rgba(0,0,0,0.55)",
-    },
-    button: {
-        width: "100%",
-        minHeight: 56,
-        borderRadius: 28,
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 1,
-    },
-    buttonActive: {
-        transform: [{ translateY: -1 }],
-    },
-    buttonPressed: {
-        opacity: 0.86,
-    },
-    activeIconGlow: {
-        textShadowColor: "rgba(74,222,128,0.32)",
-        textShadowOffset: { width: 0, height: 2 },
-        textShadowRadius: 8,
-    },
+  bar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 70,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    paddingTop: 8,
+    paddingHorizontal: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  item: {
+    flex: 1,
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 2,
+  },
+  pill: {
+    width: 56,
+    height: 32,
+    borderRadius: 999,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  label: {
+    fontFamily: "Inter",
+    fontSize: 11,
+  },
 });

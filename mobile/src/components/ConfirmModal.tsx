@@ -1,17 +1,15 @@
 import React from "react";
-import { View, Text, StyleSheet, Modal, Pressable } from "react-native";
+import { View, Text, StyleSheet, Modal, Pressable, ActivityIndicator } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { MaterialIcons } from "@expo/vector-icons";
-import { Skeleton } from "./LoadingSkeleton";
-
-const fs = (size: number) => Math.round(size * 0.9 * 10) / 10;
+import { Feather } from "@expo/vector-icons";
+import { useTheme } from "../providers/ThemeProvider";
 
 export function ConfirmModal({
   visible,
   title,
   description,
   confirmText = "Delete",
-  cancelText = "Go Back",
+  cancelText = "Cancel",
   loading = false,
   error = null,
   onConfirm,
@@ -27,30 +25,41 @@ export function ConfirmModal({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <SafeAreaView style={styles.confirmOverlay} edges={["top", "bottom"]}>
-        <View style={styles.confirmCard}>
-          <View style={styles.confirmIcon}>
-            <MaterialIcons name="delete-outline" size={26} color="#ffb4ab" />
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
+      <SafeAreaView style={[styles.overlay, { backgroundColor: colors.backdrop }]} edges={["top", "bottom"]}>
+        <View style={[styles.card, { backgroundColor: colors.bgSurface }]}>
+          <View style={[styles.iconWrap, { backgroundColor: colors.negSoft }]}>
+            <Feather name="trash-2" size={20} color={colors.neg} />
           </View>
-          <Text style={styles.confirmTitle}>{title}</Text>
-          <Text style={styles.confirmBody}>{description}</Text>
-          {error ? <Text style={styles.confirmErrorText}>{error}</Text> : null}
-          <View style={styles.confirmActions}>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>
+          <Text style={[styles.body, { color: colors.textSecondary }]}>{description}</Text>
+          {error ? <Text style={[styles.error, { color: colors.neg }]}>{error}</Text> : null}
+          <View style={styles.actions}>
             <Pressable
               disabled={loading}
-              style={({ pressed }) => [styles.confirmCancel, pressed ? { opacity: 0.85 } : null]}
+              style={({ pressed }) => [
+                styles.btn,
+                { backgroundColor: colors.bgElevated, opacity: pressed ? 0.78 : 1 },
+              ]}
               onPress={onCancel}
             >
-              <Text style={styles.confirmCancelText}>{cancelText}</Text>
+              <Text style={[styles.cancelText, { color: colors.textPrimary }]}>{cancelText}</Text>
             </Pressable>
             <Pressable
               disabled={loading}
-              style={({ pressed }) => [styles.confirmDelete, loading ? { opacity: 0.7 } : null, pressed ? { opacity: 0.85 } : null]}
+              style={({ pressed }) => [
+                styles.btn,
+                { backgroundColor: colors.negSoft, opacity: loading ? 0.65 : pressed ? 0.78 : 1 },
+              ]}
               onPress={onConfirm}
             >
-              {loading ? <Skeleton width={56} height={14} radius={7} /> : <Text style={styles.confirmDeleteText}>{confirmText}</Text>}
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.neg} />
+              ) : (
+                <Text style={[styles.confirmText, { color: colors.neg }]}>{confirmText}</Text>
+              )}
             </Pressable>
           </View>
         </View>
@@ -60,15 +69,66 @@ export function ConfirmModal({
 }
 
 const styles = StyleSheet.create({
-  confirmOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.74)", alignItems: "center", justifyContent: "center", padding: 24 },
-  confirmCard: { width: "100%", borderRadius: 20, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)", backgroundColor: "#131313", padding: 24, gap: 14 },
-  confirmIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(255,180,171,0.08)", alignItems: "center", justifyContent: "center" },
-  confirmTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(24), lineHeight: 32, fontWeight: "700" },
-  confirmBody: { color: "#c4c7c8", fontFamily: "Inter", fontSize: fs(16), lineHeight: 24 },
-  confirmErrorText: { color: "#ffb4ab", fontFamily: "Inter", fontSize: fs(13), lineHeight: 19 },
-  confirmActions: { flexDirection: "row", gap: 14, paddingTop: 8 },
-  confirmCancel: { flex: 1, height: 52, borderRadius: 999, borderWidth: 1, borderColor: "rgba(255,255,255,0.10)", alignItems: "center", justifyContent: "center" },
-  confirmDelete: { flex: 1, height: 52, borderRadius: 999, backgroundColor: "#ffb4ab", alignItems: "center", justifyContent: "center" },
-  confirmCancelText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700", letterSpacing: 1.6, textTransform: "uppercase" },
-  confirmDeleteText: { color: "#690005", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700", letterSpacing: 1.6, textTransform: "uppercase" },
+  overlay: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 24,
+  },
+  card: {
+    width: "100%",
+    maxWidth: 360,
+    borderRadius: 28,
+    padding: 24,
+    alignItems: "center",
+    gap: 10,
+  },
+  iconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  title: {
+    fontFamily: "Hanken Grotesk",
+    fontSize: 18,
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  body: {
+    fontFamily: "Inter",
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  error: {
+    fontFamily: "Inter",
+    fontSize: 12,
+    textAlign: "center",
+  },
+  actions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 10,
+    width: "100%",
+  },
+  btn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelText: {
+    fontFamily: "Inter",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  confirmText: {
+    fontFamily: "Inter",
+    fontSize: 13,
+    fontWeight: "600",
+  },
 });

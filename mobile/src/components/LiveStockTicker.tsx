@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { MobileLiveStockQuote } from "../hooks/useLiveStockQuotes";
 import { formatCurrencyAmount } from "../providers/CurrencyProvider";
+import { useTheme } from "../providers/ThemeProvider";
 
 interface LiveStockTickerProps {
   quote?: MobileLiveStockQuote;
@@ -16,6 +17,7 @@ export function LiveStockTicker({
   showChange = true,
   size = "md",
 }: LiveStockTickerProps) {
+  const { colors } = useTheme();
   const currentPrice = quote?.price ?? fallbackPrice ?? 0;
   const [flash, setFlash] = useState<"up" | "down" | null>(null);
   const prevPriceRef = useRef<number | null>(null);
@@ -23,13 +25,8 @@ export function LiveStockTicker({
   useEffect(() => {
     if (prevPriceRef.current !== null && prevPriceRef.current > 0 && prevPriceRef.current !== currentPrice) {
       const direction = currentPrice > prevPriceRef.current ? "up" : "down";
-      const triggerTimer = setTimeout(() => {
-        setFlash(direction);
-      }, 0);
-      const resetTimer = setTimeout(() => {
-        setFlash(null);
-      }, 900);
-
+      const triggerTimer = setTimeout(() => setFlash(direction), 0);
+      const resetTimer = setTimeout(() => setFlash(null), 900);
       prevPriceRef.current = currentPrice;
       return () => {
         clearTimeout(triggerTimer);
@@ -41,53 +38,49 @@ export function LiveStockTicker({
 
   const isPositive = (quote?.change ?? 0) >= 0;
   const changeFormatted = quote
-    ? `${isPositive ? "+" : ""}${quote.change.toFixed(2)} (${isPositive ? "+" : ""}${quote.changePercent.toFixed(2)}%)`
+    ? `${isPositive ? "+" : ""}${quote.changePercent.toFixed(2)}%`
     : null;
 
   const fontSizes = {
-    sm: { price: 14, change: 11 },
-    md: { price: 17, change: 12 },
-    lg: { price: 24, change: 13 },
+    sm: { price: 13, change: 11 },
+    md: { price: 15, change: 11 },
+    lg: { price: 22, change: 12 },
   }[size];
-
-  const flashStyle =
-    flash === "up"
-      ? styles.flashUp
-      : flash === "down"
-      ? styles.flashDown
-      : null;
-
-  const textFlashColor =
-    flash === "up"
-      ? styles.textUp
-      : flash === "down"
-      ? styles.textDown
-      : null;
 
   return (
     <View style={styles.container}>
-      <View style={[styles.priceBox, flashStyle]}>
+      <View
+        style={[
+          styles.priceBox,
+          flash === "up"
+            ? { backgroundColor: colors.posSoft }
+            : flash === "down"
+              ? { backgroundColor: colors.negSoft }
+              : null,
+        ]}
+      >
         <Text
           style={[
             styles.priceText,
-            { fontSize: fontSizes.price },
-            textFlashColor,
+            {
+              fontSize: fontSizes.price,
+              color: flash === "up" ? colors.pos : flash === "down" ? colors.neg : colors.textPrimary,
+            },
           ]}
         >
-          {formatCurrencyAmount(currentPrice, "INR")}
+          {formatCurrencyAmount(currentPrice, "INR", 2)}
         </Text>
       </View>
-      {showChange && quote && (
+      {showChange && quote ? (
         <Text
           style={[
             styles.changeText,
-            { fontSize: fontSizes.change },
-            isPositive ? styles.positiveText : styles.negativeText,
+            { fontSize: fontSizes.change, color: isPositive ? colors.pos : colors.neg },
           ]}
         >
-          {isPositive ? "▲" : "▼"} {changeFormatted}
+          {changeFormatted}
         </Text>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -99,20 +92,28 @@ export function LiveMarketBadge({
   isOpen?: boolean;
   session?: string;
 }) {
-  if (isOpen) {
-    return (
-      <View style={[styles.badge, styles.liveBadge]}>
-        <View style={styles.liveDot} />
-        <Text style={styles.liveText} numberOfLines={1}>LIVE NSE</Text>
-      </View>
-    );
-  }
-
+  const { colors } = useTheme();
   return (
-    <View style={[styles.badge, styles.closedBadge]}>
-      <View style={styles.closedDot} />
-      <Text style={styles.closedText} numberOfLines={1}>
-        {session === "PRE_OPEN" ? "PRE-OPEN" : "MARKET CLOSED"}
+    <View
+      style={[
+        styles.badge,
+        { backgroundColor: isOpen ? colors.posSoft : colors.bgSurface },
+      ]}
+    >
+      <View
+        style={[
+          styles.dot,
+          { backgroundColor: isOpen ? colors.pos : colors.textMuted },
+        ]}
+      />
+      <Text
+        style={[
+          styles.badgeText,
+          { color: isOpen ? colors.pos : colors.textMuted },
+        ]}
+        numberOfLines={1}
+      >
+        {isOpen ? "NSE Live" : session === "PRE_OPEN" ? "Pre-Open" : "Closed"}
       </Text>
     </View>
   );
@@ -120,81 +121,40 @@ export function LiveMarketBadge({
 
 const styles = StyleSheet.create({
   container: {
-    alignItems: "flex-start",
+    alignItems: "flex-end",
   },
   priceBox: {
     paddingHorizontal: 4,
     paddingVertical: 1,
-    borderRadius: 4,
-  },
-  flashUp: {
-    backgroundColor: "rgba(16, 185, 129, 0.25)",
-  },
-  flashDown: {
-    backgroundColor: "rgba(244, 63, 94, 0.25)",
+    borderRadius: 6,
   },
   priceText: {
-    fontWeight: "700",
-    color: "#f8fafc",
+    fontFamily: "Inter",
+    fontWeight: "600",
     fontVariant: ["tabular-nums"],
-  },
-  textUp: {
-    color: "#34d399",
-  },
-  textDown: {
-    color: "#fb7185",
   },
   changeText: {
-    fontWeight: "600",
+    fontFamily: "Inter",
+    fontWeight: "500",
     marginTop: 2,
     fontVariant: ["tabular-nums"],
-  },
-  positiveText: {
-    color: "#34d399",
-  },
-  negativeText: {
-    color: "#fb7185",
   },
   badge: {
     flexDirection: "row",
     alignItems: "center",
-    flexShrink: 0,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
-  liveBadge: {
-    backgroundColor: "rgba(16, 185, 129, 0.15)",
-    borderWidth: 1,
-    borderColor: "rgba(16, 185, 129, 0.3)",
-  },
-  closedBadge: {
-    backgroundColor: "rgba(63, 63, 70, 0.4)",
-    borderWidth: 1,
-    borderColor: "rgba(82, 82, 91, 0.4)",
-  },
-  liveDot: {
+  dot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: "#34d399",
-    marginRight: 6,
   },
-  closedDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: "#a1a1aa",
-    marginRight: 6,
-  },
-  liveText: {
-    color: "#34d399",
+  badgeText: {
+    fontFamily: "Inter",
     fontSize: 11,
-    fontWeight: "700",
-  },
-  closedText: {
-    color: "#a1a1aa",
-    fontSize: 11,
-    fontWeight: "500",
+    fontWeight: "600",
   },
 });

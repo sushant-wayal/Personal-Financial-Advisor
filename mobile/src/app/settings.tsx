@@ -1,687 +1,584 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Modal,
+  ActivityIndicator,
   Pressable,
   RefreshControl,
-  StatusBar,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
-import { MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ConfirmModal } from "../components/ConfirmModal";
-import { SettingsSkeleton } from "../components/LoadingSkeleton";
-import { DEFAULT_CURRENCY_CODE, useCurrency } from "../providers/CurrencyProvider";
+import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { apiUrl } from "../lib/apiBaseUrl";
+import { clearClientCache } from "../lib/clientCache";
+import { fetchClientLast90Stats } from "../lib/cycleStats";
+import {
+  DEFAULT_CURRENCY_CODE,
+  formatCurrencyAmount,
+  formatIndianAmountInput,
+  parseIndianAmountInput,
+  useCurrency,
+} from "../providers/CurrencyProvider";
 import { useUserProfile } from "../providers/UserProfileProvider";
-import { API_BASE_URL } from "../lib/apiBaseUrl";
-import { clearClientCache, fetchCachedValue } from "../lib/clientCache";
+import { useTheme } from "../providers/ThemeProvider";
+import { useAlert } from "../providers/AlertProvider";
+import { NorthHeader } from "../components/NorthHeader";
+import { ConfirmModal } from "../components/ConfirmModal";
+import {
+  BottomSheet,
+  NorthSwitch,
+  TonalCard,
+  TonalSub,
+  useToast,
+} from "../components/ui/NorthPrimitives";
+import { SettingsSkeleton, SkeletonBar } from "../components/ui/NorthSkeletons";
 
 type Profile = {
   ownerName?: string | null;
   currency?: string | null;
   balance?: number | null;
+  brokerBalance?: number | null;
   monthlyIncome?: number | null;
   monthlyExpenses?: number | null;
+  emergencyFundMonths?: number | null;
+  efStrategy?: string | null;
+  salaryCycleDays?: number | null;
 };
 
-type Memory = {
+type MemoryItem = {
   id: string;
   key: string;
   value: string;
   name?: string | null;
-  expiresAt?: string | null;
-  isExpired?: boolean;
-  expiresInDays?: number | null;
-  expiryLabel?: string;
   tags?: string | null;
-  updatedAt?: string;
+  expiryLabel?: string;
 };
 
-const blankProfile: Profile = {
-  ownerName: "",
-  currency: DEFAULT_CURRENCY_CODE,
-  balance: 0,
-  monthlyIncome: 0,
-  monthlyExpenses: 0,
-};
-
-function apiUrl(path: string) {
-  return `${API_BASE_URL}${path}`;
-}
-
-async function fetchProfile(force = false): Promise<Profile> {
-  return fetchCachedValue(
-    "settings:profile",
-    async () => {
-      const res = await fetch(apiUrl("/api/profile"));
-      const payload = await res.json();
-      if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to load profile");
-      return payload.profile ?? blankProfile;
-    },
-    { force },
-  );
-}
-
-async function saveProfileApi(profile: Profile): Promise<Profile> {
-  const res = await fetch(apiUrl("/api/profile"), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ownerName: profile.ownerName,
-      currency: profile.currency,
-      balance: Number(profile.balance ?? 0),
-    }),
-  });
-  const payload = await res.json();
-  if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to save profile");
-  return payload.profile ?? profile;
-}
-
-async function fetchMemories(force = false): Promise<Memory[]> {
-  return fetchCachedValue(
-    "ai:memory",
-    async () => {
-      const res = await fetch(apiUrl("/api/ai/memory"));
-      const payload = await res.json();
-      if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to load AI memory");
-      return payload.memories ?? [];
-    },
-    { force },
-  );
-}
-
-async function createMemory(key: string, value: string): Promise<Memory> {
-  const res = await fetch(apiUrl("/api/ai/memory"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key, value, tags: ["mobile"] }),
-  });
-  const payload = await res.json();
-  if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to save memory");
-  return payload.memory;
-}
-
-async function deleteMemory(id: string) {
-  const res = await fetch(apiUrl(`/api/ai/memory?id=${encodeURIComponent(id)}`), { method: "DELETE" });
-  const payload = await res.json();
-  if (!res.ok || payload.ok === false) throw new Error(payload.error || "Failed to delete memory");
-}
-
-function prettyMemoryValue(value: string) {
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    return value;
-  }
-}
-
-function formatMemoryPreview(value: string, isChat: boolean): string {
-  if (!isChat) return value;
-  try {
-    const parsed = JSON.parse(value);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      const last = parsed[parsed.length - 1];
-      const q = last?.question || "";
-      const ans = typeof last?.response === "string" ? last.response : last?.response?.narrative || "";
-      return `${parsed.length} turn${parsed.length > 1 ? "s" : ""}: "${q}" → ${ans.slice(0, 80)}`;
-    }
-  } catch {
-    // fallback
-  }
-  return value;
-}
-
-function fs(size: number) {
-  return Math.round(size * 0.9 * 10) / 10;
-}
-
-function SettingInput({
-  label,
-  value,
-  placeholder,
-  onChangeText,
-  keyboardType = "default",
-  editable = true,
-}: {
-  label: string;
-  value: string;
-  placeholder?: string;
-  onChangeText?: (text: string) => void;
-  keyboardType?: "default" | "numeric";
-  editable?: boolean;
-}) {
-  return (
-    <View style={styles.inputGroup}>
-      <Text style={styles.inputLabel}>{label}</Text>
-      <TextInput
-        style={[styles.input, !editable && styles.inputDisabled]}
-        value={value}
-        placeholder={placeholder}
-        placeholderTextColor="#5f6368"
-        onChangeText={onChangeText}
-        keyboardType={keyboardType}
-        editable={editable}
-      />
-    </View>
-  );
-}
-
-export default function ProfileScreen() {
+export default function SettingsScreen() {
   const router = useRouter();
-  const { setCurrencyCode } = useCurrency();
-  const { setOwnerName } = useUserProfile();
-  const [profile, setProfile] = useState<Profile>(blankProfile);
-  const [memories, setMemories] = useState<Memory[]>([]);
-  const [selectedMemory, setSelectedMemory] = useState<Memory | null>(null);
-  const [confirmDeleteMemoryVisible, setConfirmDeleteMemoryVisible] = useState(false);
-  const [newMemoryKey, setNewMemoryKey] = useState("");
-  const [newMemoryValue, setNewMemoryValue] = useState("");
+  const { colors, isDark, toggleMode } = useTheme();
+  const { currencyCode, setCurrencyCode } = useCurrency();
+  const { ownerName, setOwnerName } = useUserProfile();
+  const { showToast } = useToast();
+  const { showError } = useAlert();
+
+  const [profile, setProfile] = useState<Profile>({
+    ownerName: ownerName || "",
+    currency: currencyCode || DEFAULT_CURRENCY_CODE,
+  });
+  const [averagesLoading, setAveragesLoading] = useState(false);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [senderCount, setSenderCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
-  const loadData = useCallback(async (force = false) => {
+  // Profile Edit Sheet
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftCurrency, setDraftCurrency] = useState("INR");
+  const [draftBalance, setDraftBalance] = useState("");
+  const [draftBroker, setDraftBroker] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // AI Memory Sheet
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memKey, setMemKey] = useState("");
+  const [memValue, setMemValue] = useState("");
+  const [memTags, setMemTags] = useState("");
+  const [savingMem, setSavingMem] = useState(false);
+  const [deleteMemTarget, setDeleteMemTarget] = useState<MemoryItem | null>(null);
+
+  const load = useCallback(async () => {
     try {
-      setError(null);
-      const [nextProfile, nextMemories] = await Promise.all([
-        fetchProfile(force),
-        fetchMemories(force),
+      const [pRes, mRes, sRes] = await Promise.allSettled([
+        fetch(apiUrl("/api/profile")).then((r) => r.json()),
+        fetch(apiUrl("/api/ai/memory")).then((r) => r.json()),
+        fetch(apiUrl("/api/gmail/senders")).then((r) => r.json()),
       ]);
-      setProfile(nextProfile);
-      setMemories(nextMemories);
-      if (nextProfile.currency) setCurrencyCode(nextProfile.currency);
-      setOwnerName(nextProfile.ownerName ?? "");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (pRes.status === "fulfilled" && pRes.value?.profile) {
+        const p = pRes.value.profile as Profile;
+        setProfile(p);
+        if (p.ownerName) setOwnerName(p.ownerName);
+        if (p.currency) setCurrencyCode(p.currency);
+        if (!pRes.value.averagesLive) {
+          setAveragesLoading(true);
+          setProfile((prev) => ({ ...prev, monthlyIncome: null, monthlyExpenses: null }));
+          fetchClientLast90Stats(p.salaryCycleDays)
+            .then((stats) =>
+              setProfile((prev) => ({
+                ...prev,
+                monthlyIncome: stats.avg90Income,
+                monthlyExpenses: stats.avg90Expenses,
+              })),
+            )
+            .catch(() => {})
+            .finally(() => setAveragesLoading(false));
+        } else {
+          setAveragesLoading(false);
+        }
+      }
+      if (mRes.status === "fulfilled" && Array.isArray(mRes.value?.memories)) {
+        setMemories(mRes.value.memories);
+      }
+      if (sRes.status === "fulfilled" && Array.isArray(sRes.value?.senders)) {
+        setSenderCount(sRes.value.senders.length);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [setCurrencyCode, setOwnerName]);
+  }, [setOwnerName, setCurrencyCode]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadData();
-    }, 0);
+    void load();
+  }, [load]);
 
-    return () => clearTimeout(timer);
-  }, [loadData]);
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadData(true);
+  const formatMaxTwoDecimals = (raw: number | null | undefined) => {
+    const num = Number(raw ?? 0);
+    if (!Number.isFinite(num)) return "0";
+    return Number(num.toFixed(2)).toString();
   };
 
-  const updateProfile = (patch: Partial<Profile>) => {
-    setProfile((current) => ({ ...current, ...patch }));
+  const openProfileSheet = () => {
+    setDraftName(profile.ownerName || "");
+    setDraftCurrency(profile.currency || "INR");
+    setDraftBalance(formatIndianAmountInput(formatMaxTwoDecimals(profile.balance)));
+    setDraftBroker(formatIndianAmountInput(formatMaxTwoDecimals(profile.brokerBalance)));
+    setProfileOpen(true);
   };
 
-  async function handleSaveProfile() {
-    setSaving(true);
-    setMessage("");
-    setError(null);
+  const handleSaveProfile = async () => {
+    setSavingProfile(true);
     try {
-      const updated = await saveProfileApi(profile);
-      setProfile(updated);
-      if (updated.currency) setCurrencyCode(updated.currency);
-      setOwnerName(updated.ownerName ?? "");
+      const bal = Number(parseIndianAmountInput(draftBalance || "0"));
+      const brk = Number(parseIndianAmountInput(draftBroker || "0"));
+      const res = await fetch(apiUrl("/api/profile"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ownerName: draftName.trim(),
+          currency: draftCurrency.trim().toUpperCase() || "INR",
+          balance: Number.isFinite(bal) ? bal : 0,
+          brokerBalance: Number.isFinite(brk) ? Math.max(0, brk) : 0,
+        }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || payload?.ok === false) throw new Error(payload?.error || "Failed to save profile");
+      const next = payload.profile ?? profile;
+      setProfile(next);
+      if (next.ownerName !== undefined) setOwnerName(next.ownerName || "");
+      if (next.currency) setCurrencyCode(next.currency);
       clearClientCache();
-      setMessage("Profile saved successfully");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      setProfileOpen(false);
+      showToast("Profile updated", "success");
+    } catch (e) {
+      showError("Save Failed", e instanceof Error ? e.message : String(e));
     } finally {
-      setSaving(false);
+      setSavingProfile(false);
     }
-  }
+  };
 
-  async function addMemory() {
-    if (!newMemoryKey.trim() || !newMemoryValue.trim()) {
-      setError("Memory key and value are required.");
+  const handleAddMemory = async () => {
+    if (!memKey.trim() || !memValue.trim()) {
+      showError("Missing Fields", "Enter both a rule key and value.");
       return;
     }
-    setSaving(true);
-    setError(null);
+    setSavingMem(true);
     try {
-      const memory = await createMemory(newMemoryKey.trim(), newMemoryValue.trim());
-      setMemories((current) => [memory, ...current]);
-      setNewMemoryKey("");
-      setNewMemoryValue("");
-      clearClientCache();
-      setMessage("Memory saved successfully");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
+      const tags = memTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const res = await fetch(apiUrl("/api/ai/memory"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: memKey.trim(), value: memValue.trim(), tags }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || payload?.ok === false) throw new Error(payload?.error || "Failed to add memory");
+      setMemKey("");
+      setMemValue("");
+      setMemTags("");
+      showToast("Memory saved", "success");
+      void load();
+    } catch (e) {
+      showError("Error", e instanceof Error ? e.message : String(e));
     } finally {
-      setSaving(false);
+      setSavingMem(false);
     }
-  }
+  };
 
-  async function removeSelectedMemory() {
-    if (!selectedMemory) return;
-    setSaving(true);
+  const handleDeleteMemory = async () => {
+    if (!deleteMemTarget) return;
     try {
-      await deleteMemory(selectedMemory.id);
-      setMemories((current) => current.filter((memory) => memory.id !== selectedMemory.id));
-      setSelectedMemory(null);
-      setConfirmDeleteMemoryVisible(false);
-      clearClientCache();
-      setMessage("Memory entry deleted");
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
+      const res = await fetch(apiUrl(`/api/ai/memory?id=${encodeURIComponent(deleteMemTarget.id)}`), {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Failed to delete memory");
+      setMemories((prev) => prev.filter((m) => m.id !== deleteMemTarget.id));
+      setDeleteMemTarget(null);
+      showToast("Memory removed");
+    } catch (e) {
+      showError("Delete Failed", e instanceof Error ? e.message : String(e));
     }
-  }
+  };
+
+  const handleSyncGmail = async () => {
+    setSyncing(true);
+    try {
+      const res = await fetch(apiUrl("/api/gmail/sync"), { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || "Sync failed");
+      clearClientCache();
+      const count = data?.processed?.length ?? data?.messageIds?.length ?? 0;
+      showToast(`Gmail synced · ${count} msgs`, "success");
+    } catch (e) {
+      showError("Sync Failed", e instanceof Error ? e.message : String(e));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const rows: Array<{
+    key: string;
+    icon: React.ComponentProps<typeof Feather>["name"];
+    label: string;
+    meta: string;
+    onPress: () => void;
+  }> = [
+    {
+      key: "profile",
+      icon: "user",
+      label: "Profile & Currency",
+      meta: `${profile.ownerName || "Owner"} · ${profile.currency || "INR"}`,
+      onPress: openProfileSheet,
+    },
+    {
+      key: "ef",
+      icon: "shield",
+      label: "Emergency Fund Config",
+      meta: `${typeof profile.emergencyFundMonths === "number" ? `${profile.emergencyFundMonths}m` : "—"}${profile.efStrategy ? ` · ${profile.efStrategy.replace(/_/g, " ")}` : ""}`,
+      onPress: () => router.push("/settings-ef"),
+    },
+    {
+      key: "invest",
+      icon: "sliders",
+      label: "Investment & Strategy",
+      meta: `${typeof profile.salaryCycleDays === "number" ? `${profile.salaryCycleDays}d cycle · ` : ""}phase & split ratios`,
+      onPress: () => router.push("/settings-investment"),
+    },
+    {
+      key: "senders",
+      icon: "mail",
+      label: "Gmail Senders & Sync",
+      meta: `${senderCount} allowed sender${senderCount === 1 ? "" : "s"}`,
+      onPress: () => router.push("/settings-senders"),
+    },
+    {
+      key: "memory",
+      icon: "cpu",
+      label: "AI Memory",
+      meta: `${memories.length} saved rule${memories.length === 1 ? "" : "s"}`,
+      onPress: () => setMemoryOpen(true),
+    },
+    {
+      key: "export",
+      icon: "download",
+      label: "Export LLM Markdown",
+      meta: "90-day context snapshot",
+      onPress: () => router.push("/settings-export"),
+    },
+  ];
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      <StatusBar barStyle="light-content" backgroundColor="#131313" />
-
-      {/* Top Header */}
-      <View style={styles.header}>
-        <View style={styles.headerTitleRow}>
-          <MaterialIcons name="person" size={24} color="#818cf8" />
-          <Text style={styles.headerTitle}>Profile & Account</Text>
-        </View>
-      </View>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+      <NorthHeader title="Settings" showBack onBack={() => router.back()} showAsk={false} />
 
       {loading ? (
         <SettingsSkeleton />
       ) : (
-        <KeyboardAwareScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.content}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor="#ffffff" />}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          enableOnAndroid
-          extraScrollHeight={24}
-        >
-          {/* Header Identity Hero */}
-          <View style={styles.heroBlock}>
-            <View style={styles.avatarCircle}>
-              <Text style={styles.avatarInitials}>
-                {(profile.ownerName || "U").slice(0, 2).toUpperCase()}
-              </Text>
-            </View>
-            <View style={styles.heroCopy}>
-              <Text style={styles.ownerNameText}>{profile.ownerName || "User Profile"}</Text>
-              <Text style={styles.currencySubtext}>Primary Currency: {profile.currency || "INR"}</Text>
-            </View>
-          </View>
-
-          {message ? <Text style={styles.successMessage}>{message}</Text> : null}
-          {error ? <Text style={styles.errorMessage}>{error}</Text> : null}
-
-          {/* Financial Profile Card */}
-          <View style={styles.panelCard}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.sectionKicker}>Identity & Balances</Text>
-              <Text style={styles.sectionSubtext}>Basic values used across all financial analyses</Text>
-            </View>
-
-            <SettingInput
-              label="Owner Name"
-              value={profile.ownerName ?? ""}
-              placeholder="Your name"
-              onChangeText={(ownerName) => updateProfile({ ownerName })}
-            />
-
-            <View style={styles.twoColumn}>
-              <SettingInput
-                label="Currency"
-                value={profile.currency ?? "INR"}
-                placeholder="INR"
-                onChangeText={(currency) => updateProfile({ currency: currency.toUpperCase() })}
+        <View style={styles.bodyWrap}>
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  void load();
+                }}
+                tintColor={colors.accent}
               />
-              <SettingInput
-                label="Balance"
-                value={String(Math.round((profile.balance ?? 0) * 100) / 100)}
-                keyboardType="numeric"
-                onChangeText={(balance) => updateProfile({ balance: Number(balance || 0) })}
-              />
-            </View>
-
-            <View style={styles.twoColumn}>
-              <SettingInput label="Monthly Income" value={String(profile.monthlyIncome ?? 0)} editable={false} />
-              <SettingInput label="Monthly Expense" value={String(profile.monthlyExpenses ?? 0)} editable={false} />
-            </View>
-
-            <Pressable onPress={() => void handleSaveProfile()} disabled={saving} style={[styles.saveBtn, saving && styles.saveBtnDisabled]}>
-              <Text style={styles.saveBtnText}>{saving ? "Saving Profile..." : "Save Financial Profile"}</Text>
-            </Pressable>
-          </View>
-
-          {/* Sub-Screens Navigation Menu Card */}
-          <View style={styles.menuCard}>
-            <Text style={styles.menuTitle}>Configuration & Preferences</Text>
-
-            <Pressable
-              onPress={() => router.push("/settings-ef")}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.cardPressed]}
-            >
-              <View style={[styles.menuIconAvatar, { backgroundColor: "rgba(245, 158, 11, 0.15)" }]}>
-                <MaterialIcons name="shield" size={22} color="#fbbf24" />
-              </View>
-              <View style={styles.menuCopy}>
-                <Text style={styles.menuRowTitle}>Emergency Reserve Settings</Text>
-                <Text style={styles.menuRowSub}>Coverage target months, allocation strategy & status</Text>
-              </View>
-              <MaterialIcons name="chevron-right" size={20} color="#8e9192" />
-            </Pressable>
-
-            <Pressable
-              onPress={() => router.push("/settings-investment")}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.cardPressed]}
-            >
-              <View style={[styles.menuIconAvatar, { backgroundColor: "rgba(129, 140, 248, 0.15)" }]}>
-                <MaterialIcons name="trending-up" size={22} color="#818cf8" />
-              </View>
-              <View style={styles.menuCopy}>
-                <Text style={styles.menuRowTitle}>Investment Strategy Settings</Text>
-                <Text style={styles.menuRowSub}>Pay cycle length, phase rates & asset sub-allocations</Text>
-              </View>
-              <MaterialIcons name="chevron-right" size={20} color="#8e9192" />
-            </Pressable>
-
-            <Pressable
-              onPress={() => router.push("/settings-senders")}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.cardPressed]}
-            >
-              <View style={[styles.menuIconAvatar, { backgroundColor: "rgba(192, 132, 252, 0.15)" }]}>
-                <MaterialIcons name="mark-email-unread" size={22} color="#c084fc" />
-              </View>
-              <View style={styles.menuCopy}>
-                <Text style={styles.menuRowTitle}>Bank Alert Integrations</Text>
-                <Text style={styles.menuRowSub}>Gmail senders & automated alert parsing</Text>
-              </View>
-              <MaterialIcons name="chevron-right" size={20} color="#8e9192" />
-            </Pressable>
-
-            <Pressable
-              onPress={() => router.push("/settings-export")}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.cardPressed, { borderBottomWidth: 0 }]}
-            >
-              <View style={[styles.menuIconAvatar, { backgroundColor: "rgba(52, 211, 153, 0.15)" }]}>
-                <MaterialIcons name="description" size={22} color="#34d399" />
-              </View>
-              <View style={styles.menuCopy}>
-                <Text style={styles.menuRowTitle}>External LLM Export</Text>
-                <Text style={styles.menuRowSub}>Export Markdown context for ChatGPT / Claude</Text>
-              </View>
-              <MaterialIcons name="chevron-right" size={20} color="#8e9192" />
-            </Pressable>
-          </View>
-
-          {/* AI Memory Section */}
-          <View style={styles.panelCard}>
-            <View style={styles.cardHeader}>
-              <Text style={[styles.sectionKicker, { color: "#c084fc" }]}>AI Memory & Preferences</Text>
-              <Text style={styles.sectionSubtext}>Custom rules and memory stored for the AI financial advisor</Text>
-            </View>
-
-            <View style={styles.memoryAddStack}>
-              <TextInput
-                value={newMemoryKey}
-                onChangeText={setNewMemoryKey}
-                placeholder="Memory key (e.g. risk_tolerance)"
-                placeholderTextColor="#5f6368"
-                style={styles.input}
-              />
-              <TextInput
-                value={newMemoryValue}
-                onChangeText={setNewMemoryValue}
-                placeholder="Value (e.g. Moderate long-term growth)"
-                placeholderTextColor="#5f6368"
-                style={styles.input}
-              />
-              <Pressable style={styles.addMemoryBtn} onPress={() => void addMemory()} disabled={saving}>
-                <MaterialIcons name="add-circle-outline" size={18} color="#ffffff" />
-                <Text style={styles.addMemoryBtnText}>Save Memory Entry</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.memoryList}>
-              {memories.map((memory) => {
-                const isChat = memory.key.startsWith("chat:") || (memory.tags && memory.tags.includes("chat"));
-                const displayName = memory.name || (isChat ? "AI Advisor Conversation" : memory.key);
-
-                return (
-                  <Pressable key={memory.id} style={styles.memoryItem} onPress={() => setSelectedMemory(memory)}>
-                    <View style={{ flex: 1, gap: 4 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                        <MaterialIcons
-                          name={isChat ? "chat" : "psychology"}
-                          size={16}
-                          color={isChat ? "#c084fc" : "#818cf8"}
-                        />
-                        <Text style={styles.memoryKeyText} numberOfLines={1}>
-                          {displayName}
-                        </Text>
-                        {memory.expiresAt ? (
-                          <View style={[
-                            styles.expiryBadge,
-                            memory.isExpired ? styles.expiryBadgeExpired : null
-                          ]}>
-                            <MaterialIcons
-                              name="schedule"
-                              size={11}
-                              color={memory.isExpired ? "#f87171" : "#a1a1aa"}
-                            />
-                            <Text style={[
-                              styles.expiryBadgeText,
-                              memory.isExpired ? styles.expiryBadgeTextExpired : null
-                            ]}>
-                              {memory.expiryLabel || "Expires"}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-
-                      {isChat || memory.name ? (
-                        <Text style={styles.memorySubKeyText} numberOfLines={1}>
-                          key: {memory.key}
-                        </Text>
-                      ) : null}
-
-                      <Text style={styles.memoryValText} numberOfLines={2}>
-                        {formatMemoryPreview(memory.value, Boolean(isChat))}
-                      </Text>
-                    </View>
-                    <MaterialIcons name="chevron-right" size={20} color="#8e9192" />
-                  </Pressable>
-                );
-              })}
-              {!memories.length ? <Text style={styles.mutedText}>No custom AI memories stored yet.</Text> : null}
-            </View>
-          </View>
-        </KeyboardAwareScrollView>
-      )}
-
-      {/* Memory Detail Modal */}
-      <Modal visible={!!selectedMemory} transparent animationType="fade" onRequestClose={() => setSelectedMemory(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={{ gap: 4 }}>
-              <Text style={styles.modalTitle}>
-                {selectedMemory?.name || selectedMemory?.key}
-              </Text>
-              <Text style={styles.memorySubKeyText}>
-                key: {selectedMemory?.key}
-              </Text>
-              {selectedMemory?.expiresAt ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 }}>
-                  <MaterialIcons name="schedule" size={13} color="#a1a1aa" />
-                  <Text style={{ color: "#a1a1aa", fontFamily: "Inter", fontSize: fs(12) }}>
-                    {selectedMemory.expiryLabel || new Date(selectedMemory.expiresAt).toLocaleDateString()}
+            }
+          >
+            {/* Appearance Switch */}
+            <TonalCard style={styles.themeRow}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                <Feather name={isDark ? "moon" : "sun"} size={18} color={colors.accent} />
+                <View>
+                  <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>Dark Theme</Text>
+                  <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                    {isDark ? "Tonal dark surface active" : "Clean light surface active"}
                   </Text>
                 </View>
-              ) : null}
-            </View>
-            <Text style={styles.modalBody}>{selectedMemory ? prettyMemoryValue(selectedMemory.value) : ""}</Text>
-            <View style={styles.modalActions}>
-              <Pressable style={styles.modalDeleteBtn} onPress={() => setConfirmDeleteMemoryVisible(true)}>
-                <Text style={styles.modalDeleteText}>Delete Memory</Text>
-              </Pressable>
-              <Pressable style={styles.modalCloseBtn} onPress={() => setSelectedMemory(null)}>
-                <Text style={styles.modalCloseText}>Close</Text>
-              </Pressable>
-            </View>
+              </View>
+              <NorthSwitch value={isDark} onValueChange={toggleMode} />
+            </TonalCard>
+
+            {/* Config Navigation */}
+            <TonalCard style={styles.listCard}>
+              {rows.map((r, idx) => (
+                <Pressable
+                  key={r.key}
+                  onPress={r.onPress}
+                  style={({ pressed }) => [
+                    styles.row,
+                    idx < rows.length - 1
+                      ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider }
+                      : null,
+                    { opacity: pressed ? 0.78 : 1 },
+                  ]}
+                >
+                  <Feather name={r.icon} size={18} color={colors.textSecondary} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{r.label}</Text>
+                    <Text style={[styles.rowMeta, { color: colors.textMuted }]} numberOfLines={1}>
+                      {r.meta}
+                    </Text>
+                  </View>
+                  <Feather name="chevron-right" size={16} color={colors.textMuted} />
+                </Pressable>
+              ))}
+            </TonalCard>
+          </ScrollView>
+
+          <View style={[styles.footerBar, { borderTopColor: colors.divider, backgroundColor: colors.bgCanvas }]}>
+            <Pressable
+              onPress={() => {
+                clearClientCache();
+                showToast("Client cache cleared", "success");
+              }}
+              style={[styles.secBtn, { backgroundColor: colors.bgSurface, flex: 1 }]}
+            >
+              <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }}>
+                Clear Cache
+              </Text>
+            </Pressable>
+            <Pressable
+              disabled={syncing}
+              onPress={() => void handleSyncGmail()}
+              style={[styles.primaryBtn, { backgroundColor: colors.ctaBg, flex: 1, opacity: syncing ? 0.65 : 1 }]}
+            >
+              {syncing ? (
+                <ActivityIndicator size="small" color={colors.ctaText} />
+              ) : (
+                <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
+                  Sync Gmail
+                </Text>
+              )}
+            </Pressable>
           </View>
         </View>
-      </Modal>
+      )}
+
+      {/* Profile & Currency Sheet */}
+      <BottomSheet
+        visible={profileOpen}
+        title="Profile & Currency"
+        subtitle="Account balances & defaults"
+        onClose={() => setProfileOpen(false)}
+      >
+        <View style={{ gap: 12 }}>
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Owner Name</Text>
+            <TextInput
+              value={draftName}
+              onChangeText={setDraftName}
+              placeholder="Your name"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+            />
+          </View>
+          <View style={styles.twoCol}>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Currency</Text>
+              <TextInput
+                value={draftCurrency}
+                onChangeText={setDraftCurrency}
+                placeholder="INR"
+                autoCapitalize="characters"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+              />
+            </View>
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Liquid Cash</Text>
+              <TextInput
+                value={draftBalance}
+                onChangeText={(t) => setDraftBalance(formatIndianAmountInput(t))}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+              />
+            </View>
+          </View>
+          <View style={{ gap: 6 }}>
+            <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>Broker Balance (Groww / Zerodha)</Text>
+            <TextInput
+              value={draftBroker}
+              onChangeText={(t) => setDraftBroker(formatIndianAmountInput(t))}
+              keyboardType="decimal-pad"
+              placeholder="0"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+            />
+          </View>
+          <TonalSub style={{ padding: 12, gap: 6 }}>
+            {averagesLoading ? (
+              <>
+                <SkeletonBar width="62%" height={12} />
+                <SkeletonBar width="68%" height={12} />
+              </>
+            ) : (
+              <>
+                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                  90d Avg Income: {typeof profile.monthlyIncome === "number" ? formatCurrencyAmount(profile.monthlyIncome, currencyCode) : "—"}
+                </Text>
+                <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                  90d Avg Expenses: {typeof profile.monthlyExpenses === "number" ? formatCurrencyAmount(profile.monthlyExpenses, currencyCode) : "—"}
+                </Text>
+              </>
+            )}
+          </TonalSub>
+          <Pressable
+            disabled={savingProfile}
+            onPress={() => void handleSaveProfile()}
+            style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
+          >
+            {savingProfile ? (
+              <ActivityIndicator size="small" color={colors.ctaText} />
+            ) : (
+              <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
+                Save Profile
+              </Text>
+            )}
+          </Pressable>
+        </View>
+      </BottomSheet>
+
+      {/* AI Memory Sheet */}
+      <BottomSheet
+        visible={memoryOpen}
+        title="AI Memory"
+        subtitle="Persistent notes & rules used by Advisor"
+        onClose={() => setMemoryOpen(false)}
+      >
+        <View style={{ gap: 14 }}>
+          <View style={{ gap: 8 }}>
+            <TextInput
+              value={memKey}
+              onChangeText={setMemKey}
+              placeholder="Key (e.g. liquid_floor)"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+            />
+            <TextInput
+              value={memValue}
+              onChangeText={setMemValue}
+              placeholder="Rule or preference value"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              style={[styles.input, { height: 68, paddingTop: 12, textAlignVertical: "top", backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+            />
+            <TextInput
+              value={memTags}
+              onChangeText={setMemTags}
+              placeholder="Tags (comma-separated, optional)"
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+            />
+            <Pressable
+              disabled={savingMem}
+              onPress={() => void handleAddMemory()}
+              style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
+            >
+              {savingMem ? (
+                <ActivityIndicator size="small" color={colors.ctaText} />
+              ) : (
+                <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
+                  Add Rule
+                </Text>
+              )}
+            </Pressable>
+          </View>
+
+          <TonalSub style={{ overflow: "hidden" }}>
+            {memories.length === 0 ? (
+              <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 12, padding: 16, textAlign: "center" }}>
+                No saved memories yet.
+              </Text>
+            ) : (
+              memories.slice(0, 40).map((m, idx) => (
+                <View
+                  key={m.id}
+                  style={[
+                    styles.memRow,
+                    idx < Math.min(memories.length, 40) - 1
+                      ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider }
+                      : null,
+                  ]}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }} numberOfLines={1}>
+                      {m.name || m.key}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11, marginTop: 2 }} numberOfLines={2}>
+                      {m.value}
+                    </Text>
+                  </View>
+                  <Pressable onPress={() => setDeleteMemTarget(m)} style={{ padding: 6 }}>
+                    <Feather name="trash-2" size={15} color={colors.neg} />
+                  </Pressable>
+                </View>
+              ))
+            )}
+          </TonalSub>
+        </View>
+      </BottomSheet>
 
       <ConfirmModal
-        visible={confirmDeleteMemoryVisible}
-        title="Delete Memory Entry"
-        description={`Are you sure you want to delete "${selectedMemory?.key || "this entry"}"?`}
-        confirmText="Delete"
-        cancelText="Cancel"
-        onConfirm={() => void removeSelectedMemory()}
-        onCancel={() => setConfirmDeleteMemoryVisible(false)}
+        visible={Boolean(deleteMemTarget)}
+        title="Delete Memory"
+        description={`Remove "${deleteMemTarget?.name || deleteMemTarget?.key}" from AI Memory?`}
+        onConfirm={() => void handleDeleteMemory()}
+        onCancel={() => setDeleteMemTarget(null)}
       />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#131313" },
-  header: {
-    height: 80,
-    paddingHorizontal: 24,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.20)",
-    backgroundColor: "rgba(19,19,19,0.94)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  headerTitleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  headerTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(20), fontWeight: "700" },
-  scroll: { flex: 1 },
-  content: { padding: 24, paddingBottom: 160, gap: 24 },
-  heroBlock: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.35)",
-    backgroundColor: "#0e0e0e",
-    padding: 20,
-  },
-  avatarCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "rgba(129,140,248,0.18)",
-    borderWidth: 1,
-    borderColor: "#818cf8",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarInitials: { color: "#818cf8", fontFamily: "Hanken Grotesk", fontSize: fs(20), fontWeight: "700" },
-  heroCopy: { flex: 1, gap: 2 },
-  ownerNameText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(22), fontWeight: "700" },
-  currencySubtext: { color: "#8e9192", fontFamily: "JetBrains Mono", fontSize: fs(12) },
-  successMessage: { color: "#34d399", fontFamily: "Inter", fontSize: fs(13), fontWeight: "600" },
-  errorMessage: { color: "#ef4444", fontFamily: "Inter", fontSize: fs(13), fontWeight: "600" },
-  panelCard: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(68,71,72,0.35)", backgroundColor: "#0e0e0e", padding: 22, gap: 16 },
-  cardHeader: { gap: 4 },
-  sectionKicker: { color: "#818cf8", fontFamily: "JetBrains Mono", fontSize: fs(11), letterSpacing: 1.6, textTransform: "uppercase", fontWeight: "700" },
-  sectionSubtext: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  inputGroup: { gap: 6 },
-  inputLabel: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(11), fontWeight: "600" },
-  input: {
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.40)",
-    backgroundColor: "#171819",
-    color: "#ffffff",
-    fontFamily: "Inter",
-    fontSize: fs(14),
-    paddingHorizontal: 14,
-  },
-  inputDisabled: { opacity: 0.5 },
-  twoColumn: { flexDirection: "row", gap: 12 },
-  saveBtn: {
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: "#818cf8",
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 6,
-  },
-  saveBtnDisabled: { opacity: 0.5 },
-  saveBtnText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "700" },
-  menuCard: { borderRadius: 16, borderWidth: 1, borderColor: "rgba(68,71,72,0.35)", backgroundColor: "#0e0e0e", padding: 22, gap: 16 },
-  menuTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(18), fontWeight: "700" },
-  menuRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(68,71,72,0.20)",
-  },
-  cardPressed: { opacity: 0.7 },
-  menuIconAvatar: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  menuCopy: { flex: 1, gap: 2 },
-  menuRowTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(15), fontWeight: "600" },
-  menuRowSub: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12) },
-  memoryAddStack: { gap: 10 },
-  addMemoryBtn: {
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: "rgba(192,132,252,0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(192,132,252,0.4)",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  addMemoryBtnText: { color: "#c084fc", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "600" },
-  memoryList: { gap: 10, marginTop: 4 },
-  memoryItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "rgba(68,71,72,0.35)",
-    backgroundColor: "#131313",
-  },
-  memoryKeyText: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(14), fontWeight: "600" },
-  memorySubKeyText: { color: "#71717a", fontFamily: "JetBrains Mono", fontSize: fs(11) },
-  memoryValText: { color: "#8e9192", fontFamily: "Inter", fontSize: fs(12), marginTop: 2 },
-  expiryBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    backgroundColor: "rgba(255,255,255,0.06)",
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  expiryBadgeExpired: { backgroundColor: "rgba(239,68,68,0.12)" },
-  expiryBadgeText: { color: "#a1a1aa", fontFamily: "Inter", fontSize: fs(10), fontWeight: "500" },
-  expiryBadgeTextExpired: { color: "#f87171" },
-  mutedText: { color: "#5f6368", fontFamily: "Inter", fontSize: fs(13) },
-  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.75)", justifyContent: "center", alignItems: "center", padding: 24 },
-  modalContent: { width: "100%", borderRadius: 16, backgroundColor: "#171819", borderWidth: 1, borderColor: "rgba(68,71,72,0.4)", padding: 22, gap: 14 },
-  modalTitle: { color: "#ffffff", fontFamily: "Hanken Grotesk", fontSize: fs(18), fontWeight: "700" },
-  modalBody: { color: "#c4c7c8", fontFamily: "JetBrains Mono", fontSize: fs(13), lineHeight: 18 },
-  modalActions: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 8 },
-  modalDeleteBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: "rgba(239,68,68,0.15)" },
-  modalDeleteText: { color: "#ef4444", fontFamily: "Inter", fontSize: fs(13), fontWeight: "600" },
-  modalCloseBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, backgroundColor: "#26282a" },
-  modalCloseText: { color: "#ffffff", fontFamily: "Inter", fontSize: fs(13), fontWeight: "600" },
+  safe: { flex: 1 },
+  loader: { flex: 1, alignItems: "center", justifyContent: "center" },
+  bodyWrap: { flex: 1 },
+  content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24, gap: 16 },
+  footerBar: { flexDirection: "row", gap: 10, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14, borderTopWidth: StyleSheet.hairlineWidth },
+  themeRow: { padding: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  listCard: { overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 15 },
+  rowTitle: { fontFamily: "Inter", fontSize: 14, fontWeight: "500" },
+  rowMeta: { fontFamily: "Inter", fontSize: 11, marginTop: 2 },
+  twoCol: { flexDirection: "row", gap: 10 },
+  secBtn: { height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  primaryBtn: { height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
+  fieldLabel: { fontFamily: "Inter", fontSize: 11, fontWeight: "600" },
+  input: { height: 46, borderRadius: 16, paddingHorizontal: 14, fontFamily: "Inter", fontSize: 13 },
+  memRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
 });

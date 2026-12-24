@@ -5,14 +5,40 @@ import { listInsights } from "./insights";
 import { getEnrichedBudgets } from "./budgets";
 
 
-const INCOME_TYPES = ["CREDIT", "CREDITED", "SALARY", "INCOME", "BONUS", "REFUND"];
-const EXPENSE_TYPES = ["DEBIT", "DEBITED", "EXPENSE", "PURCHASE", "WITHDRAWAL", "CHARGE", "BILL", "PAYMENT", "SUBSCRIPTION"];
+const INTERNAL_TRANSFER_TYPES = new Set([
+    "SELF_TRANSFER",
+    "CREDIT CARD DEPOSIT",
+    "BROKER DEPOSIT",
+    "BROKER WITHDRAWAL",
+]);
+
+const SELF_TRANSFER_TEXT_REGEX =
+    /\b(?:self\s*transfer|own\s*account|transfer\s*to\s*self|credit\s*card\s*bill|cc\s*bill|cred\s*pay|card\s*payment)\b/i;
+
+function isInternalTransfer(
+    type?: string | null,
+    transactionType?: string | null,
+    merchant?: string | null,
+    notes?: string | null,
+) {
+    const normalized = (transactionType || type || "").toString().trim().toUpperCase();
+    if (INTERNAL_TRANSFER_TYPES.has(normalized)) return true;
+    if (normalized === "TRANSFER") {
+        // Keep external debit transfers (e.g. rent, maid, family support); skip self/card-bill and credit transfers.
+        if ((type || "").toString().trim().toUpperCase() === "CREDIT") return true;
+        const text = `${merchant || ""} ${notes || ""}`;
+        return !text.trim() || SELF_TRANSFER_TEXT_REGEX.test(text);
+    }
+    return false;
+}
 
 type AnalyticsTransaction = {
     amount: number | null;
     timestamp?: string | Date | null;
     type?: string | null;
     transactionType?: string | null;
+    merchant?: string | null;
+    notes?: string | null;
     category?: { name?: string | null } | null;
 };
 
@@ -28,36 +54,24 @@ function monthRange(date: Date) {
 }
 
 async function aggregateMonthlyTotals(start: Date, end: Date) {
-    const [incomeSum, expenseSum, count] = await Promise.all([
-        prisma.transaction.aggregate({
-            _sum: { amount: true },
-            where: {
-                timestamp: { gte: start, lt: end },
-                OR: [
-                    { transactionType: { in: INCOME_TYPES } },
-                    { type: { in: INCOME_TYPES } },
-                ],
-            },
-        }),
-        prisma.transaction.aggregate({
-            _sum: { amount: true },
-            where: {
-                timestamp: { gte: start, lt: end },
-                OR: [
-                    { transactionType: { in: EXPENSE_TYPES } },
-                    { type: { in: EXPENSE_TYPES } },
-                ],
-            },
-        }),
-        prisma.transaction.count({
-            where: { timestamp: { gte: start, lt: end } },
-        }),
-    ]);
+    const txs = await prisma.transaction.findMany({
+        where: { timestamp: { gte: start, lt: end } },
+        select: { amount: true, type: true, transactionType: true, merchant: true, notes: true },
+    });
+
+    let income = 0;
+    let expenses = 0;
+    for (const tx of txs as AnalyticsTransaction[]) {
+        if (isInternalTransfer(tx.type, tx.transactionType, tx.merchant, tx.notes)) continue;
+        const impact = getTransactionImpact(tx.amount || 0, tx.type, tx.transactionType);
+        if (impact >= 0) income += impact;
+        else expenses += Math.abs(impact);
+    }
 
     return {
-        income: Math.abs(incomeSum._sum.amount ?? 0),
-        expenses: Math.abs(expenseSum._sum.amount ?? 0),
-        count,
+        income,
+        expenses,
+        count: txs.length,
     };
 }
 
@@ -70,30 +84,24 @@ function savingsMessage(rate: number) {
 }
 
 async function aggregateExpenseTotals(start: Date, end: Date) {
-    const [expenseSum, expenseCount] = await Promise.all([
-        prisma.transaction.aggregate({
-            _sum: { amount: true },
-            where: {
-                timestamp: { gte: start, lt: end },
-                OR: [
-                    { transactionType: { in: EXPENSE_TYPES } },
-                    { type: { in: EXPENSE_TYPES } },
-                ],
-            },
-        }),
-        prisma.transaction.count({
-            where: {
-                timestamp: { gte: start, lt: end },
-                OR: [
-                    { transactionType: { in: EXPENSE_TYPES } },
-                    { type: { in: EXPENSE_TYPES } },
-                ],
-            },
-        }),
-    ]);
+    const txs = await prisma.transaction.findMany({
+        where: { timestamp: { gte: start, lt: end } },
+        select: { amount: true, type: true, transactionType: true, merchant: true, notes: true },
+    });
+
+    let expenses = 0;
+    let expenseCount = 0;
+    for (const tx of txs as AnalyticsTransaction[]) {
+        if (isInternalTransfer(tx.type, tx.transactionType, tx.merchant, tx.notes)) continue;
+        const impact = getTransactionImpact(tx.amount || 0, tx.type, tx.transactionType);
+        if (impact < 0) {
+            expenses += Math.abs(impact);
+            expenseCount++;
+        }
+    }
 
     return {
-        expenses: Math.abs(expenseSum._sum.amount ?? 0),
+        expenses,
         expenseCount,
     };
 }
@@ -533,10 +541,18 @@ export async function getUnifiedDashboardOverview() {
     const oneYearAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
 
     const [profile, allTxs, insights, budgets, networthTotals] = await Promise.all([
-        prisma.financialProfile.findFirst({ select: { balance: true, ownerName: true, currency: true } }),
+        prisma.financialProfile.findFirst({
+            select: {
+                balance: true,
+                ownerName: true,
+                currency: true,
+                salaryCycleDays: true,
+                autoSalaryCycle: true,
+            },
+        }),
         prisma.transaction.findMany({
             where: { timestamp: { gte: oneYearAgo } },
-            select: { amount: true, timestamp: true, type: true, transactionType: true, category: { select: { name: true } } },
+            select: { amount: true, timestamp: true, type: true, transactionType: true, merchant: true, notes: true, category: { select: { name: true } } },
             orderBy: { timestamp: "asc" },
         }),
         listInsights(20).catch(() => []),
@@ -596,7 +612,25 @@ export async function getUnifiedDashboardOverview() {
     const compEndMs = nowMs - 30 * 24 * 60 * 60 * 1000;
     const currMonthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
+    const clampCycle = (d: number) => Math.max(30, Math.min(33, Math.round(d)));
+    let cycleDays = clampCycle(profile?.salaryCycleDays ?? 33);
+    if (profile?.autoSalaryCycle !== false) {
+        const salaryDates = (allTxs as AnalyticsTransaction[])
+            .filter((t) => {
+                const key = (t.transactionType || "").toString().trim().toUpperCase();
+                return (key === "SALARY" || key === "CREDITED") && Math.abs(t.amount || 0) > 0 && t.timestamp;
+            })
+            .map((t) => new Date(t.timestamp as any).getTime())
+            .sort((a, b) => b - a);
+        if (salaryDates.length >= 2) {
+            const gapDays = Math.abs(salaryDates[0] - salaryDates[1]) / (24 * 60 * 60 * 1000);
+            cycleDays = clampCycle(gapDays);
+        }
+    }
+    const lastCycleStartMs = nowMs - cycleDays * 24 * 60 * 60 * 1000;
+
     let last30Delta = 0;
+    let lastCycleInc = 0, lastCycleExp = 0;
     let last90Inc = 0, last90Exp = 0;
     let compInc = 0, compExp = 0, compCount = 0;
     let currMonthInc = 0, currMonthExp = 0;
@@ -629,6 +663,11 @@ export async function getUnifiedDashboardOverview() {
 
         if (txMs >= last30Ms) {
             last30Delta += impact;
+        }
+
+        if (txMs >= lastCycleStartMs && !isInternalTransfer(tx.type, tx.transactionType, tx.merchant, tx.notes)) {
+            if (impact >= 0) lastCycleInc += impact;
+            else lastCycleExp += absImpact;
         }
 
         if (txMs >= last90Ms) {
@@ -794,6 +833,14 @@ export async function getUnifiedDashboardOverview() {
         balance,
         networth: networthSummary,
         savings,
+        lastCycle: {
+            cycleDays,
+            income: Math.round(lastCycleInc),
+            expenses: Math.round(lastCycleExp),
+            surplus: Math.round(lastCycleInc - lastCycleExp),
+            startDate: new Date(lastCycleStartMs).toISOString(),
+            endDate: now.toISOString(),
+        },
         burn,
         runway,
         monthly,

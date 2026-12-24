@@ -85,4 +85,224 @@ export const ADVISOR_TOOL_DECLARATIONS = [
         description: "Fetch current surplus and investment allocation suggestion.",
         parameters: { type: "object", properties: {} },
     },
+    {
+        name: "getInvestmentHistory",
+        description: "Fetch historical recorded investment cycles, lifetime invested capital, and streak.",
+        parameters: { type: "object", properties: {} },
+    },
+    {
+        name: "queryMemories",
+        description: "Search stored AI memory entries by tag or limit.",
+        parameters: {
+            type: "object",
+            properties: {
+                tag: { type: "string" },
+                limit: { type: "number" },
+            },
+        },
+    },
+    {
+        name: "queryInsights",
+        description: "Fetch stored financial insights, optionally filtered by type.",
+        parameters: {
+            type: "object",
+            properties: {
+                type: { type: "string" },
+                limit: { type: "number" },
+            },
+        },
+    },
+    {
+        name: "addTransaction",
+        description: "Add a new transaction. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                amount: { type: "number", description: "Positive transaction amount." },
+                merchant: { type: "string", description: "Merchant name." },
+                type: { type: "string", enum: ["INCOME", "EXPENSE", "CREDIT", "DEBIT", "SALARY", "REFUND", "TRANSFER", "SUBSCRIPTION"] },
+                category: { type: "string", description: "Category name." },
+                notes: { type: "string" },
+                date: { type: "string", description: "Date in YYYY-MM-DD format." },
+            },
+            required: ["amount", "merchant", "type"],
+        },
+    },
+    {
+        name: "updateTransaction",
+        description: "Update an existing transaction. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                id: { type: "string" },
+                amount: { type: "number" },
+                merchant: { type: "string" },
+                type: { type: "string" },
+                category: { type: "string" },
+                notes: { type: "string" },
+                date: { type: "string" },
+            },
+            required: ["id"],
+        },
+    },
+    {
+        name: "deleteTransaction",
+        description: "Delete a transaction by ID. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+        },
+    },
+    {
+        name: "addGoal",
+        description: "Add a new financial goal. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                title: { type: "string" },
+                targetAmount: { type: "number" },
+                goalType: { type: "string" },
+                targetDate: { type: "string", description: "YYYY-MM-DD" },
+                priority: { type: "number" },
+            },
+            required: ["title", "targetAmount"],
+        },
+    },
+    {
+        name: "updateGoal",
+        description: "Update an existing financial goal. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                id: { type: "string" },
+                title: { type: "string" },
+                targetAmount: { type: "number" },
+                currentAmount: { type: "number" },
+                status: { type: "string", enum: ["ACTIVE", "COMPLETED", "PAUSED"] },
+                priority: { type: "number" },
+            },
+            required: ["id"],
+        },
+    },
+    {
+        name: "deleteGoal",
+        description: "Delete a financial goal by ID. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+        },
+    },
+    {
+        name: "addBudget",
+        description: "Add a new category budget. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                categoryName: { type: "string" },
+                monthlyLimit: { type: "number" },
+                rollover: { type: "boolean" },
+            },
+            required: ["categoryName", "monthlyLimit"],
+        },
+    },
+    {
+        name: "updateBudget",
+        description: "Update an existing category budget. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                id: { type: "string" },
+                monthlyLimit: { type: "number" },
+                rollover: { type: "boolean" },
+            },
+            required: ["id"],
+        },
+    },
+    {
+        name: "deleteBudget",
+        description: "Delete a category budget by ID. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+        },
+    },
+    {
+        name: "addSubscription",
+        description: "Add a recurring subscription. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                merchant: { type: "string" },
+                amount: { type: "number" },
+                interval: { type: "string", enum: ["MONTHLY", "YEARLY", "WEEKLY", "QUARTERLY"] },
+                nextCharge: { type: "string", description: "YYYY-MM-DD" },
+                active: { type: "boolean" },
+            },
+            required: ["merchant", "amount", "interval"],
+        },
+    },
+    {
+        name: "updateSubscription",
+        description: "Update an existing subscription. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                id: { type: "string" },
+                merchant: { type: "string" },
+                amount: { type: "number" },
+                interval: { type: "string" },
+                nextCharge: { type: "string" },
+                active: { type: "boolean" },
+            },
+            required: ["id"],
+        },
+    },
+    {
+        name: "deleteSubscription",
+        description: "Delete a subscription by ID. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+        },
+    },
+    {
+        name: "updateFinancialProfile",
+        description: "Update the user's financial profile. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                ownerName: { type: "string" },
+                balance: { type: "number" },
+                brokerBalance: { type: "number" },
+                emergencyFundMonths: { type: "number" },
+                currency: { type: "string" },
+            },
+        },
+    },
+    {
+        name: "updateInvestmentAllocations",
+        description: "Modify active investment cycle equity/debt/gold allocations. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                equity: { type: "number" },
+                debt: { type: "number" },
+                gold: { type: "number" },
+            },
+        },
+    },
+    {
+        name: "markInvestmentCompleted",
+        description: "Mark the active investment cycle as completed/invested. MUST ONLY BE CALLED AFTER EXPLICIT USER CONFIRMATION.",
+        parameters: {
+            type: "object",
+            properties: {
+                notes: { type: "string" },
+            },
+        },
+    },
 ];

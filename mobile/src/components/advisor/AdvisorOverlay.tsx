@@ -1,1429 +1,746 @@
-/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    ActivityIndicator,
-    Animated,
-    Easing,
-    FlatList,
-    Keyboard,
-    KeyboardAvoidingView,
-    Modal,
-    Platform,
-    Pressable,
-    ScrollView,
-    StatusBar,
-    StyleSheet,
-    Text,
-    TextInput,
-    View,
-    useWindowDimensions,
-    BackHandler,
+  ActivityIndicator,
+  BackHandler,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from "react-native";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather } from "@expo/vector-icons";
 import Markdown from "react-native-markdown-display";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAdvisorContext } from "../../providers/AdvisorProvider";
+import { useTheme } from "../../providers/ThemeProvider";
 import ArtifactRenderer from "./ArtifactRenderer";
 import { ConfirmModal } from "../ConfirmModal";
-import { API_BASE_URL } from "../../lib/apiBaseUrl";
+import { SparkIcon, useToast } from "../ui/NorthPrimitives";
+import { AdvisorHistorySkeleton, AdvisorSuggestionsSkeleton } from "../ui/NorthSkeletons";
+import { apiUrl } from "../../lib/apiBaseUrl";
 import type { AdvisorResponse } from "../../types/advisor";
 
-// ─── Suggestion cache constants ───────────────────────────────────────────────
 const SUGGESTIONS_CACHE_KEY = "advisor_suggestions_v1";
-const SUGGESTIONS_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-type ChatTurn = { question: string; response: AdvisorResponse | null; runAt?: string };
-
-type StatusPhase = "thinking" | "querying" | "processing" | "done";
-
-type ToolCallState = { name: string; rowCount?: number; done: boolean };
-
-type LiveStatus = {
-    phase: StatusPhase;
-    message: string;
-    iteration: number;
-    toolCalls: ToolCallState[];
-    updatedAt?: number;
-} | null;
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
+const SUGGESTIONS_TTL_MS = 12 * 60 * 60 * 1000;
 const POLL_INTERVAL_MS = 450;
 
-function apiUrl(path: string) {
-    return `${API_BASE_URL}${path}`;
-}
+type ChatTurn = { question: string; response: AdvisorResponse | null; runAt?: string };
+type ToolCallState = { name: string; rowCount?: number; done: boolean };
+type LiveStatus = {
+  phase: "thinking" | "querying" | "processing" | "done";
+  message: string;
+  iteration: number;
+  toolCalls: ToolCallState[];
+} | null;
 
-function formatTimestamp(value: string) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return value;
-    return new Intl.DateTimeFormat("en-US", {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-    }).format(date);
-}
+type SavedConversation = {
+  id: string;
+  key: string;
+  name?: string | null;
+  value: string;
+  updatedAt?: string;
+  expiresAt?: string | null;
+  expiryLabel?: string;
+};
 
 function toolLabel(name: string): string {
-    const map: Record<string, string> = {
-        queryTransactions: "Transaction Records",
-        aggregateTransactions: "Spending Aggregation",
-        queryGoals: "Financial Goals",
-        querySubscriptions: "Subscriptions",
-        queryCategories: "Categories",
-        getFinancialProfile: "Financial Profile",
-        queryMemories: "AI Memory",
-        queryInsights: "Financial Insights",
-        queryBudgets: "Category Budgets",
-        addBudget: "Create Budget",
-        updateBudget: "Update Budget",
-        deleteBudget: "Delete Budget",
-        addTransaction: "Add Transaction",
-        updateTransaction: "Update Transaction",
-        deleteTransaction: "Delete Transaction",
-        addGoal: "Add Goal",
-        updateGoal: "Update Goal",
-        deleteGoal: "Delete Goal",
-        updateFinancialProfile: "Update Profile",
-        addSubscription: "Add Subscription",
-        updateSubscription: "Update Subscription",
-        deleteSubscription: "Delete Subscription",
-        addCategorizationRule: "Add Rule",
-        deleteCategorizationRule: "Delete Rule",
-        getDatabaseSchema: "Database Schema",
-        writeDatabaseRecord: "Database Record",
+  const map: Record<string, string> = {
+    queryTransactions: "Transactions",
+    aggregateTransactions: "Spending Aggregation",
+    queryGoals: "Financial Goals",
+    querySubscriptions: "Subscriptions",
+    queryCategories: "Categories",
+    getFinancialProfile: "Financial Profile",
+    queryMemories: "AI Memory",
+    queryInsights: "Insights",
+    queryBudgets: "Budgets",
+    getInvestmentSuggestion: "Investment Cycle",
+    getInvestmentHistory: "Cycle History",
+    addTransaction: "Add Transaction",
+    updateTransaction: "Update Transaction",
+    deleteTransaction: "Delete Transaction",
+    addGoal: "Add Goal",
+    updateGoal: "Update Goal",
+    deleteGoal: "Delete Goal",
+    addBudget: "Add Budget",
+    updateBudget: "Update Budget",
+    deleteBudget: "Delete Budget",
+    addSubscription: "Add Subscription",
+    updateSubscription: "Update Subscription",
+    deleteSubscription: "Delete Subscription",
+    updateFinancialProfile: "Update Profile",
+    updateInvestmentAllocations: "Update Cycle Split",
+    markInvestmentCompleted: "Complete Cycle",
+  };
+  return map[name] ?? name;
+}
+
+function normalizeResponse(raw: unknown): AdvisorResponse | null {
+  if (!raw) return null;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        const obj = parsed as Record<string, unknown>;
+        return {
+          narrative: typeof obj.narrative === "string" ? obj.narrative : "",
+          artifacts: Array.isArray(obj.artifacts) ? obj.artifacts : [],
+        };
+      }
+    } catch {
+      return { narrative: raw, artifacts: [] };
+    }
+  }
+  if (typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return {
+      narrative: typeof obj.narrative === "string" ? obj.narrative : "",
+      artifacts: Array.isArray(obj.artifacts) ? obj.artifacts : [],
     };
-    return map[name] ?? name;
+  }
+  return null;
 }
 
-// ─── Orbiting Loader ─────────────────────────────────────────────────────────────
-
-function OrbitingLoader({ color }: { color: string }) {
-    const anim1 = useRef(new Animated.Value(0)).current;
-    const anim2 = useRef(new Animated.Value(0)).current;
-    const anim3 = useRef(new Animated.Value(0)).current;
-
-    useEffect(() => {
-        const a1 = Animated.loop(Animated.timing(anim1, { toValue: 1, duration: 1500, easing: Easing.linear, useNativeDriver: true }));
-        const a2 = Animated.loop(Animated.timing(anim2, { toValue: 1, duration: 2000, easing: Easing.linear, useNativeDriver: true }));
-        const a3 = Animated.loop(Animated.timing(anim3, { toValue: 1, duration: 2500, easing: Easing.linear, useNativeDriver: true }));
-        
-        a1.start();
-        a2.start();
-        a3.start();
-
-        return () => {
-            a1.stop();
-            a2.stop();
-            a3.stop();
-        };
-    }, [anim1, anim2, anim3]);
-
-    const spin1 = anim1.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
-    const spin2 = anim2.interpolate({ inputRange: [0, 1], outputRange: ["120deg", "480deg"] });
-    const spin3 = anim3.interpolate({ inputRange: [0, 1], outputRange: ["240deg", "600deg"] });
-
-    return (
-        <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
-            <Animated.View style={[StyleSheet.absoluteFill, { alignItems: "center", transform: [{ rotate: spin1 }] }]}>
-                <View style={{ width: 3.5, height: 3.5, borderRadius: 2, backgroundColor: color, shadowColor: color, shadowOpacity: 0.8, shadowRadius: 3, shadowOffset: { width: 0, height: 0 }, elevation: 2, transform: [{ translateY: 0 }] }} />
-            </Animated.View>
-            <Animated.View style={[StyleSheet.absoluteFill, { alignItems: "center", transform: [{ rotate: spin2 }] }]}>
-                <View style={{ width: 2.5, height: 2.5, borderRadius: 1.5, backgroundColor: color, opacity: 0.7, transform: [{ translateY: 2 }] }} />
-            </Animated.View>
-            <Animated.View style={[StyleSheet.absoluteFill, { alignItems: "center", transform: [{ rotate: spin3 }] }]}>
-                <View style={{ width: 1.5, height: 1.5, borderRadius: 1, backgroundColor: color, opacity: 0.5, transform: [{ translateY: 4 }] }} />
-            </Animated.View>
-        </View>
-    );
+function parseTurns(raw: string): ChatTurn[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((t) => t && typeof t.question === "string")
+        .map((t) => ({
+          question: t.question,
+          response: normalizeResponse(t.response),
+          runAt: typeof t.runAt === "string" ? t.runAt : undefined,
+        }));
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return [];
 }
 
-// ─── Live Status Panel ────────────────────────────────────────────────────────
+function useStatusPoller(requestId: string | null, active: boolean): LiveStatus {
+  const [status, setStatus] = useState<LiveStatus>(null);
 
-function LiveStatusPanel({ status }: { status: NonNullable<LiveStatus> }) {
-    const isDone = status.phase === "done";
-    const dotColor =
-        status.phase === "querying"
-            ? "#a78bfa"
-            : status.phase === "processing"
-                ? "#f59e0b"
-                : status.phase === "done"
-                    ? "#34d399"
-                    : "#60a5fa";
-
-    return (
-        <View style={liveStyles.panel}>
-            {/* Header */}
-            <View style={liveStyles.headerRow}>
-                {isDone ? (
-                    <MaterialIcons name="check-circle" size={15} color="#34d399" />
-                ) : (
-                    <OrbitingLoader color={dotColor} />
-                )}
-                <Text style={[liveStyles.phaseText, isDone && liveStyles.doneText]}>
-                    {status.message}
-                </Text>
-                {status.iteration > 0 && !isDone && (
-                    <View style={liveStyles.iterBadge}>
-                        <Text style={liveStyles.iterText}>step {status.iteration}</Text>
-                    </View>
-                )}
-            </View>
-
-            {/* Tool call rows */}
-            {status.toolCalls.length > 0 && (
-                <View style={liveStyles.toolList}>
-                    {status.toolCalls.map((tc, i) => (
-                        <View key={`${tc.name}-${i}`} style={liveStyles.toolRow}>
-                            <MaterialIcons
-                                name={tc.done ? "check" : "storage"}
-                                size={12}
-                                color={tc.done ? "#34d399" : "#a78bfa"}
-                            />
-                            <Text style={liveStyles.toolName}>{toolLabel(tc.name)}</Text>
-                            {tc.done && tc.rowCount !== undefined && (
-                                <Text style={liveStyles.rowCount}>{tc.rowCount} {tc.rowCount === 1 ? "row" : "rows"}</Text>
-                            )}
-                            {!tc.done && <OrbitingLoader color="#a78bfa" />}
-                        </View>
-                    ))}
-                </View>
-            )}
-        </View>
-    );
-}
-
-// ─── Status Poller Hook ───────────────────────────────────────────────────────
-
-function useAdvisorStatusPoller(requestId: string | null, active: boolean) {
-    const [status, setStatus] = useState<LiveStatus>(null);
-    const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-    const progressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-    const serverStatusReceivedRef = useRef(false);
-
-    useEffect(() => {
-        if (!active || !requestId) {
-            const timeout = setTimeout(() => {
-                setStatus(null);
-            }, 300);
-            if (timerRef.current) clearInterval(timerRef.current);
-            if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-            serverStatusReceivedRef.current = false;
-            return () => clearTimeout(timeout);
-        }
-
-        serverStatusReceivedRef.current = false;
-
-        // Instant optimistic status so UI immediately renders the rich panel from t=0
-        const initialStatus: NonNullable<LiveStatus> = {
-            phase: "thinking",
-            message: "Connecting & loading financial profile…",
-            iteration: 0,
-            toolCalls: [],
-            updatedAt: Date.now(),
-        };
-        setStatus(initialStatus);
-
-        let cancelled = false;
-        let progressStep = 0;
-        const progressSteps = [
-            "Connecting & loading financial profile…",
-            "Analyzing recent transactions & categories…",
-            "Checking budget limits & active goals…",
-            "Evaluating cashflow & financial profile…",
-            "Synthesizing personalized advice…",
-        ];
-
-        // Fallback progress updater in case server is doing heavy DB queries before first status write
-        progressTimerRef.current = setInterval(() => {
-            if (cancelled || serverStatusReceivedRef.current) return;
-            progressStep = Math.min(progressStep + 1, progressSteps.length - 1);
-            setStatus((prev) => {
-                if (serverStatusReceivedRef.current && prev) return prev;
-                return {
-                    phase: progressStep >= 4 ? "processing" : "thinking",
-                    message: progressSteps[progressStep],
-                    iteration: 0,
-                    toolCalls: [],
-                    updatedAt: Date.now(),
-                };
-            });
-        }, 1600);
-
-        async function poll() {
-            if (cancelled) return;
-            try {
-                const res = await fetch(
-                    apiUrl(`/api/ai/advisor/status?requestId=${encodeURIComponent(requestId!)}`),
-                    {
-                        headers: {
-                            "Cache-Control": "no-cache",
-                            "Pragma": "no-cache",
-                        },
-                    }
-                );
-                if (!res.ok || cancelled) return;
-                const data = await res.json();
-                if (data && data.type === "status") {
-                    serverStatusReceivedRef.current = true;
-                    setStatus(data as LiveStatus);
-                }
-            } catch {
-                // swallow — polling errors are non-fatal
-            }
-        }
-
-        // Poll immediately then on interval
-        void poll();
-        timerRef.current = setInterval(() => void poll(), POLL_INTERVAL_MS);
-
-        return () => {
-            cancelled = true;
-            if (timerRef.current) clearInterval(timerRef.current);
-            if (progressTimerRef.current) clearInterval(progressTimerRef.current);
-        };
-    }, [requestId, active]);
-
-    return status;
-}
-
-// ─── Main Screen ──────────────────────────────────────────────────────────────
-
-export default function AdvisorOverlay() {
-    const { isAdvisorOpen, closeAdvisor } = useAdvisorContext();
-    const insets = useSafeAreaInsets();
-    const { width, height: screenHeight } = useWindowDimensions();
-    const scrollRef = useRef<ScrollView>(null);
-    const inFlightRef = useRef(false);
-
-    const [conversationId, setConversationId] = useState<string>(() => `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-    const [q, setQ] = useState("");
-    const [threads, setThreads] = useState<ChatTurn[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [inputHeight, setInputHeight] = useState(56);
-    const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
-
-    // Past conversations history state
-    const [historyOpen, setHistoryOpen] = useState(false);
-    const [historySearch, setHistorySearch] = useState("");
-    const [debouncedHistorySearch, setDebouncedHistorySearch] = useState("");
-    const [historyItems, setHistoryItems] = useState<any[]>([]);
-    const [historyPage, setHistoryPage] = useState(1);
-    const [historyHasMore, setHistoryHasMore] = useState(false);
-    const [historyTotal, setHistoryTotal] = useState(0);
-    const [historyLoading, setHistoryLoading] = useState(false);
-    const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
-    const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            setDebouncedHistorySearch(historySearch.trim());
-        }, 350);
-        return () => clearTimeout(timer);
-    }, [historySearch]);
-
-    const fetchHistory = useCallback(async (q: string, targetPage: number, append = false) => {
-        try {
-            if (append) setHistoryLoadingMore(true);
-            else setHistoryLoading(true);
-
-            const params = new URLSearchParams();
-            if (q) params.set("q", q);
-            params.set("page", String(targetPage));
-            params.set("limit", "10");
-
-            const res = await fetch(apiUrl(`/api/ai/conversations?${params.toString()}`));
-            const data = await res.json();
-            if (data?.ok) {
-                if (append) {
-                    setHistoryItems((prev) => [...prev, ...data.conversations]);
-                } else {
-                    setHistoryItems(data.conversations);
-                }
-                setHistoryPage(data.pagination.page);
-                setHistoryHasMore(data.pagination.hasMore);
-                setHistoryTotal(data.pagination.total);
-            }
-        } catch (e) {
-            console.error("[AdvisorOverlay] Error fetching conversation history:", e);
-        } finally {
-            setHistoryLoading(false);
-            setHistoryLoadingMore(false);
-        }
-    }, []);
-
-    useEffect(() => {
-        if (historyOpen) {
-            void fetchHistory(debouncedHistorySearch, 1, false);
-        }
-    }, [historyOpen, debouncedHistorySearch, fetchHistory]);
-
-    const handleSelectHistoryConversation = useCallback((item: any) => {
-        let restoredTurns: ChatTurn[] = [];
-        try {
-            const parsed = JSON.parse(item.value);
-            if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].question) {
-                restoredTurns = parsed.map((t: any) => ({
-                    question: String(t.question || ""),
-                    response: {
-                        narrative: String(t.response?.narrative || t.response || ""),
-                        artifacts: Array.isArray(t.response?.artifacts) ? t.response.artifacts : [],
-                    },
-                    runAt: t.runAt || undefined,
-                }));
-            }
-        } catch {
-            // fallback
-        }
-        if (restoredTurns.length === 0) {
-            restoredTurns = [
-                {
-                    question: item.name || "Past Conversation",
-                    response: { narrative: item.value, artifacts: [] },
-                },
-            ];
-        }
-
-        setThreads(restoredTurns);
-        setConversationId(item.key.replace(/^chat:/, ""));
-        setQ("");
-        setHistoryOpen(false);
-    }, []);
-
-    const deleteHistoryItem = useCallback(async (id: string) => {
-        try {
-            await fetch(apiUrl(`/api/ai/memory?id=${encodeURIComponent(id)}`), { method: "DELETE" });
-            setHistoryItems((prev) => prev.filter((it) => it.id !== id));
-            setHistoryTotal((prev) => Math.max(0, prev - 1));
-        } catch (e) {
-            console.error("[AdvisorOverlay] Error deleting conversation:", e);
-        } finally {
-            setConfirmDeleteId(null);
-        }
-    }, []);
-
-    const contentWidth = useMemo(() => Math.min(width, 980), [width]);
-
-    // Start polling whenever there's an activeRequestId and we're loading
-    const liveStatus = useAdvisorStatusPoller(activeRequestId, loading);
-
-    useEffect(() => {
-        scrollRef.current?.scrollToEnd({ animated: true });
-    }, [threads, loading, liveStatus]);
-
-    useEffect(() => {
-        const sub = Keyboard.addListener(
-            Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
-            () => {
-                scrollRef.current?.scrollToEnd({ animated: true });
-            }
-        );
-        return () => sub.remove();
-    }, []);
-
-    const send = useCallback(async (overrideText?: string) => {
-        const user = overrideText?.trim() || q.trim();
-        if (!user || inFlightRef.current) return;
-
-        inFlightRef.current = true;
-        // Generate requestId client-side so polling starts before the POST resolves
-        const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-        setError(null);
-        setActiveRequestId(requestId);
-        setThreads((prev) => [...prev, { question: user, response: null }]);
-        setQ("");
-        setInputHeight(56);
-        setLoading(true);
-
-        try {
-            const history = threads.slice(-8).map((turn) => ({
-                question: turn.question,
-                response: turn.response?.narrative || "",
-            }));
-
-            const res = await fetch(apiUrl("/api/ai/advisor"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ question: user, history, requestId }),
-            });
-
-            const contentType = res.headers.get("content-type") || "";
-            let reply: AdvisorResponse;
-
-            if (contentType.includes("application/json")) {
-                const data = await res.json();
-                reply = {
-                    narrative:
-                        typeof data?.narrative === "string"
-                            ? data.narrative
-                            : typeof data?.error === "string"
-                                ? data.error
-                                : JSON.stringify(data),
-                    artifacts: Array.isArray(data?.artifacts) ? data.artifacts : [],
-                };
-            } else {
-                const raw = await res.text();
-                reply = { narrative: raw.trim() || "No response", artifacts: [] };
-            }
-
-            setThreads((prev) => {
-                if (!prev.length) return prev;
-                const next = [...prev];
-                next[next.length - 1] = {
-                    ...next[next.length - 1],
-                    response: reply,
-                    runAt: new Date().toISOString(),
-                };
-                return next;
-            });
-
-            // Fire-and-forget memory write with LLM-evaluated metadata and turn history
-            if (reply.narrative.trim()) {
-                const nextThreads = [
-                    ...threads,
-                    {
-                        question: user,
-                        response: reply,
-                        runAt: new Date().toISOString(),
-                    },
-                ];
-                fetch(apiUrl("/api/ai/memory"), {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        conversationId,
-                        question: user,
-                        response: reply,
-                        value: JSON.stringify(nextThreads),
-                        tags: ["chat", "advisor"],
-                    }),
-                }).catch(() => { });
-            }
-        } catch (e: unknown) {
-            const msg = e instanceof Error ? e.message : String(e);
-            setError(msg);
-            setThreads((prev) => {
-                if (!prev.length) return prev;
-                const next = [...prev];
-                next[next.length - 1] = {
-                    ...next[next.length - 1],
-                    response: { narrative: `Error: ${msg}`, artifacts: [] },
-                };
-                return next;
-            });
-        } finally {
-            setLoading(false);
-            setActiveRequestId(null);
-            inFlightRef.current = false;
-        }
-    }, [q, threads, conversationId]);
-
-    // ── Dynamic AI suggestions (cached for 12 h) ──────────────────────────────
-    const [suggestions, setSuggestions] = useState<string[]>([]);
-    const [suggestionsLoading, setSuggestionsLoading] = useState(true);
-
-    useEffect(() => {
-        if (!isAdvisorOpen) return;
-
-        let cancelled = false;
-
-        async function loadSuggestions() {
-            // 1. Try reading from cache first
-            try {
-                const cached = await AsyncStorage.getItem(SUGGESTIONS_CACHE_KEY);
-                if (cached) {
-                    const parsed = JSON.parse(cached) as { ts: number; suggestions: string[] };
-                    const ageMs = Date.now() - parsed.ts;
-                    if (ageMs < SUGGESTIONS_TTL_MS && Array.isArray(parsed.suggestions) && parsed.suggestions.length > 0) {
-                        // Cache is fresh — use it, no API call needed
-                        if (!cancelled) {
-                            setSuggestions(parsed.suggestions);
-                            setSuggestionsLoading(false);
-                        }
-                        return;
-                    }
-                }
-            } catch {
-                // Cache read failed — proceed to fetch
-            }
-
-            // 2. Cache miss or stale — fetch from backend
-            try {
-                const res = await fetch(apiUrl("/api/ai/advisor/suggestions"));
-                const data = await res.json();
-                if (!cancelled && Array.isArray(data?.suggestions) && data.suggestions.length > 0) {
-                    setSuggestions(data.suggestions);
-                    // Persist to cache with current timestamp
-                    AsyncStorage.setItem(
-                        SUGGESTIONS_CACHE_KEY,
-                        JSON.stringify({ ts: Date.now(), suggestions: data.suggestions })
-                    ).catch(() => { /* non-fatal */ });
-                }
-            } catch {
-                // Fetch failed — leave suggestions empty, skeleton hides
-            } finally {
-                if (!cancelled) setSuggestionsLoading(false);
-            }
-        }
-
-        void loadSuggestions();
-        return () => { cancelled = true; };
-    }, [isAdvisorOpen]);
-
-    // ── Morphing Animation ────────────────────────────────────────────────────
-    const [animValue] = useState(() => new Animated.Value(0));
-    const [isRendered, setIsRendered] = useState(isAdvisorOpen);
-
-    useEffect(() => {
-        if (isAdvisorOpen) setIsRendered(true);
-        Animated.timing(animValue, {
-            toValue: isAdvisorOpen ? 1 : 0,
-            duration: 350, // Slightly faster for snappier feel
-            useNativeDriver: false, // We are animating layout properties
-        }).start(() => {
-            if (!isAdvisorOpen) setIsRendered(false);
-        });
-    }, [isAdvisorOpen, animValue]);
-
-    // Hardware Back Button
-    useEffect(() => {
-        if (!isAdvisorOpen) return;
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-            closeAdvisor();
-            return true;
-        });
-        return () => sub.remove();
-    }, [isAdvisorOpen, closeAdvisor]);
-
-    // Initial FAB position
-    const fabBottom = Math.max(insets.bottom + 92, 102);
-    const fabRight = 16;
-    const fabSize = 55;
-    const fabRadius = 31;
-
-    const overlayBottom = animValue.interpolate({ inputRange: [0, 1], outputRange: [fabBottom, 0] });
-    const overlayRight = animValue.interpolate({ inputRange: [0, 1], outputRange: [fabRight, 0] });
-    const overlayWidth = animValue.interpolate({ inputRange: [0, 1], outputRange: [fabSize, width] });
-    const overlayHeight = animValue.interpolate({ inputRange: [0, 1], outputRange: [fabSize, screenHeight] });
-    const overlayRadius = animValue.interpolate({ inputRange: [0, 1], outputRange: [fabRadius, 0] });
-    const overlayBorderColor = animValue.interpolate({ inputRange: [0, 1], outputRange: ["rgba(167,139,250,0.22)", "rgba(19,19,19,1)"] });
-    const overlayBorderWidth = animValue.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-    
-    const contentOpacity = animValue.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 0, 1] });
-    const contentTranslateY = animValue.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
-    const iconOpacity = animValue.interpolate({ inputRange: [0, 0.3, 1], outputRange: [1, 0, 0] });
-
-    if (!isRendered) {
-        return null;
+  useEffect(() => {
+    if (!active || !requestId) {
+      const clearTimer = setTimeout(() => setStatus(null), 0);
+      return () => clearTimeout(clearTimer);
     }
 
-    return (
-        <Animated.View
-            pointerEvents={isAdvisorOpen ? "auto" : "none"}
-            style={[
-                styles.overlayWrapper,
-                {
-                    bottom: overlayBottom,
-                    right: overlayRight,
-                    width: overlayWidth,
-                    height: overlayHeight,
-                    borderRadius: overlayRadius,
-                    borderColor: overlayBorderColor,
-                    borderWidth: overlayBorderWidth,
-                },
-            ]}
-        >
-            {/* The shrinking FAB icon */}
-            <Animated.View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", opacity: iconOpacity }]} pointerEvents="none">
-                <MaterialIcons name="auto-awesome" size={25} color="#a78bfa" />
-            </Animated.View>
+    let cancelled = false;
+    const initTimer = setTimeout(() => {
+      if (!cancelled) {
+        setStatus({
+          phase: "thinking",
+          message: "Loading live financial context…",
+          iteration: 0,
+          toolCalls: [],
+        });
+      }
+    }, 0);
 
-            <Animated.View style={{ flex: 1, opacity: contentOpacity, transform: [{ translateY: contentTranslateY }] }} pointerEvents={isAdvisorOpen ? "auto" : "none"}>
-                <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-                    <StatusBar barStyle="light-content" backgroundColor="#131313" />
-            <KeyboardAvoidingView
-                style={styles.screen}
-                behavior="padding"
-                keyboardVerticalOffset={Platform.OS === "ios" ? insets.bottom : 0}
-            >
-                {/* Top bar */}
-                <View style={styles.topBar}>
-                    <Pressable
-                        style={({ pressed }) => [styles.topBarButton, pressed ? (styles as any).pressed : null]}
-                        onPress={() => closeAdvisor()}
-                        accessibilityRole="button"
-                        accessibilityLabel="Close advisor"
-                    >
-                        <MaterialIcons name="support-agent" size={22} color="#e5e2e1" />
-                        <Text style={styles.topBarTitle}>AI ADVISOR</Text>
-                    </Pressable>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.headerIconButton,
-                                pressed ? { opacity: 0.7 } : null
-                            ]}
-                            onPress={() => setHistoryOpen(true)}
-                            accessibilityRole="button"
-                            accessibilityLabel="Past conversations"
-                        >
-                            <MaterialIcons name="history" size={20} color="#a78bfa" />
-                        </Pressable>
-                        <Pressable
-                            style={({ pressed }) => [
-                                (styles as any).newChatButton,
-                                pressed ? { opacity: 0.7 } : null
-                            ]}
-                            onPress={() => {
-                                setThreads([]);
-                                setQ("");
-                                setInputHeight(56);
-                                setConversationId(`chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel="New chat"
-                        >
-                            <MaterialIcons name="refresh" size={16} color="#a78bfa" />
-                            <Text style={(styles as any).newChatText}>Reset</Text>
-                        </Pressable>
-                        <Pressable
-                            style={({ pressed }) => [styles.closeButton, pressed ? { opacity: 0.7 } : null]}
-                            onPress={() => closeAdvisor()}
-                            accessibilityRole="button"
-                            accessibilityLabel="Close advisor"
-                        >
-                            <MaterialIcons name="close" size={24} color="#e5e2e1" />
-                        </Pressable>
-                    </View>
-                </View>
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(
+          apiUrl(`/api/ai/advisor/status?requestId=${encodeURIComponent(requestId)}`),
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (data?.type === "status") {
+          setStatus(data as LiveStatus);
+        }
+      } catch {
+        // ignore transient polling failure
+      }
+    };
 
-                <ScrollView
-                    ref={scrollRef}
-                    style={styles.scroll}
-                    contentContainerStyle={[styles.scrollContent, { width: contentWidth }]}
-                    showsVerticalScrollIndicator={false}
-                >
-                    {/* Empty state */}
-                    {!threads.length ? (
-                        <View style={styles.emptyWrap}>
-                            <View style={styles.emptyCard}>
-                                <View style={styles.emptyTitleRow}>
-                                    <Text style={styles.emptyTitle}>Analysis Ready</Text>
-                                    {suggestionsLoading && (
-                                        <View style={styles.aiLiveBadge}>
-                                            <OrbitingLoader color="#a78bfa" />
-                                            <Text style={styles.aiLiveText}>AI</Text>
-                                        </View>
-                                    )}
-                                </View>
-                                <Text style={styles.emptyBody}>
-                                    {suggestionsLoading
-                                        ? "Personalizing suggestions based on your finances…"
-                                        : suggestions.length > 0
-                                            ? "Here's what might be worth exploring today:"
-                                            : "Ask about a purchase, a goal deadline, cash runway, or what should move first."}
-                                </Text>
-                                <View style={styles.quickPromptWrap}>
-                                    {suggestionsLoading ? (
-                                        // Skeleton placeholders
-                                        [0, 1, 2].map((i) => (
-                                            <View key={i} style={[styles.quickPrompt, styles.quickPromptSkeleton]}>
-                                                <View style={[styles.skeletonLine, { width: i === 0 ? "80%" : i === 1 ? "65%" : "72%" }]} />
-                                            </View>
-                                        ))
-                                    ) : (
-                                        suggestions.map((prompt) => (
-                                            <Pressable
-                                                key={prompt}
-                                                style={({ pressed }) => [
-                                                    styles.quickPrompt,
-                                                    pressed ? styles.pressed : null,
-                                                ]}
-                                                onPress={() => setQ(prompt)}
-                                            >
-                                                <MaterialIcons name="auto-awesome" size={13} color="#a78bfa" style={{ marginRight: 6 }} />
-                                                <Text style={styles.quickPromptText}>{prompt}</Text>
-                                            </Pressable>
-                                        ))
-                                    )}
-                                </View>
-                            </View>
-                        </View>
-                    ) : null}
+    void poll();
+    const timer = setInterval(() => void poll(), POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(initTimer);
+      clearInterval(timer);
+    };
+  }, [requestId, active]);
 
-                    {/* Chat turns */}
-                    {threads.map((entry, index) => (
-                        <View key={`${entry.question}-${index}`} style={styles.turn}>
-                            <View style={styles.userRow}>
-                                <View style={styles.userBubble}>
-                                    <Markdown style={userMarkdownStyles}>{entry.question}</Markdown>
-                                </View>
-                            </View>
-
-                            {entry.response ? (
-                                <View style={styles.aiWrap}>
-                                    <View style={styles.aiCard}>
-                                        <Text style={styles.aiTitle}>Analysis Complete</Text>
-                                        {!!entry.response.narrative && (
-                                            <Markdown style={markdownStyles}>{entry.response.narrative}</Markdown>
-                                        )}
-                                        {entry.response.artifacts.length ? (
-                                            <ArtifactRenderer 
-                                                artifacts={entry.response.artifacts} 
-                                                onSubmitForm={(msg) => void send(msg)}
-                                                onAction={(msg) => void send(msg)}
-                                            />
-                                        ) : null}
-                                        {entry.runAt ? (
-                                            <Text style={styles.lastRun}>
-                                                Last run: {formatTimestamp(entry.runAt)}
-                                            </Text>
-                                        ) : null}
-                                    </View>
-                                </View>
-                            ) : null}
-                        </View>
-                    ))}
-
-                    {/* Live status panel (shown while loading, data from status poll) */}
-                    {loading ? (
-                        <LiveStatusPanel
-                            status={
-                                liveStatus ?? {
-                                    phase: "thinking",
-                                    message: "Connecting & loading financial profile…",
-                                    iteration: 0,
-                                    toolCalls: [],
-                                }
-                            }
-                        />
-                    ) : null}
-                </ScrollView>
-
-                {/* Input dock */}
-                <View style={styles.inputDock}>
-                    <View style={styles.inputShell}>
-                        <TextInput
-                            value={q}
-                            onChangeText={setQ}
-                            placeholder="Ask the financial advisor..."
-                            placeholderTextColor="#8e9192"
-                            multiline
-                            blurOnSubmit={false}
-                            textAlignVertical="top"
-                            onContentSizeChange={(event) => {
-                                const nextHeight = Math.min(
-                                    Math.max(56, Math.ceil(event.nativeEvent.contentSize.height)),
-                                    200
-                                );
-                                setInputHeight((prev) => (prev !== nextHeight ? nextHeight : prev));
-                            }}
-                            onSubmitEditing={() => void send()}
-                            style={[styles.input, { height: inputHeight }]}
-                        />
-                        <Pressable
-                            style={({ pressed }) => [
-                                styles.sendButton,
-                                pressed ? styles.sendPressed : null,
-                                loading ? styles.sendDisabled : null,
-                            ]}
-                            onPress={() => void send()}
-                            disabled={loading}
-                            accessibilityRole="button"
-                            accessibilityLabel="Send message"
-                        >
-                            {loading ? (
-                                <OrbitingLoader color="#131313" />
-                            ) : (
-                                <MaterialIcons name="arrow-upward" size={22} color="#131313" />
-                            )}
-                        </Pressable>
-                    </View>
-                    {error ? <Text style={styles.errorText}>{error}</Text> : null}
-                </View>
-            </KeyboardAvoidingView>
-                </SafeAreaView>
-            </Animated.View>
-
-            {/* Past Conversations History Modal */}
-            <Modal
-                visible={historyOpen}
-                animationType="slide"
-                transparent
-                onRequestClose={() => setHistoryOpen(false)}
-            >
-                <View style={styles.historyOverlay}>
-                    <SafeAreaView style={styles.historyModalContent} edges={["top", "bottom"]}>
-                        {/* Header */}
-                        <View style={styles.historyHeader}>
-                            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                                <MaterialIcons name="history" size={20} color="#a78bfa" />
-                                <Text style={styles.historyTitle}>Past Conversations</Text>
-                                {historyTotal > 0 && (
-                                    <View style={styles.historyCountBadge}>
-                                        <Text style={styles.historyCountText}>{historyTotal}</Text>
-                                    </View>
-                                )}
-                            </View>
-                            <Pressable
-                                onPress={() => setHistoryOpen(false)}
-                                style={({ pressed }) => [styles.historyCloseBtn, pressed ? { opacity: 0.7 } : null]}
-                                accessibilityRole="button"
-                                accessibilityLabel="Close history"
-                            >
-                                <MaterialIcons name="close" size={22} color="#e5e2e1" />
-                            </Pressable>
-                        </View>
-
-                        {/* Search Input with Debouncing */}
-                        <View style={styles.historySearchRow}>
-                            <MaterialIcons name="search" size={18} color="#8e9192" />
-                            <TextInput
-                                value={historySearch}
-                                onChangeText={setHistorySearch}
-                                placeholder="Search all conversations…"
-                                placeholderTextColor="#5f6368"
-                                style={styles.historySearchInput}
-                            />
-                            {historySearch ? (
-                                <Pressable onPress={() => setHistorySearch("")}>
-                                    <MaterialIcons name="close" size={16} color="#8e9192" />
-                                </Pressable>
-                            ) : historyLoading ? (
-                                <ActivityIndicator size="small" color="#a78bfa" />
-                            ) : null}
-                        </View>
-
-                        {/* Lazy Loaded List */}
-                        {historyLoading && historyItems.length === 0 ? (
-                            <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 10 }}>
-                                <ActivityIndicator size="large" color="#a78bfa" />
-                                <Text style={{ color: "#8e9192", fontFamily: "Inter", fontSize: 13 }}>
-                                    Loading conversations…
-                                </Text>
-                            </View>
-                        ) : (
-                            <FlatList
-                                data={historyItems}
-                                keyExtractor={(item) => item.id}
-                                showsVerticalScrollIndicator={false}
-                                contentContainerStyle={{ paddingBottom: 24, gap: 10 }}
-                                onEndReached={() => {
-                                    if (historyHasMore && !historyLoadingMore && !historyLoading) {
-                                        void fetchHistory(debouncedHistorySearch, historyPage + 1, true);
-                                    }
-                                }}
-                                onEndReachedThreshold={0.3}
-                                ListEmptyComponent={
-                                    <View style={{ paddingVertical: 48, alignItems: "center" }}>
-                                        <Text style={{ color: "#5f6368", fontFamily: "Inter", fontSize: 13 }}>
-                                            {debouncedHistorySearch
-                                                ? `No conversations matching "${debouncedHistorySearch}"`
-                                                : "No saved conversations found."}
-                                        </Text>
-                                    </View>
-                                }
-                                renderItem={({ item }) => {
-                                    const displayName = item.name || "AI Conversation";
-                                    const dateStr = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString(undefined, {
-                                        month: "short",
-                                        day: "numeric",
-                                    }) : "";
-                                    const isActive = item.key === `chat:${conversationId}` || item.key === conversationId;
-
-                                    return (
-                                        <Pressable
-                                            onPress={() => handleSelectHistoryConversation(item)}
-                                            style={({ pressed }) => [
-                                                styles.historyCard,
-                                                isActive ? styles.historyCardActive : null,
-                                                pressed ? { opacity: 0.8 } : null,
-                                            ]}
-                                        >
-                                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
-                                                    <MaterialIcons name="chat" size={15} color="#a78bfa" />
-                                                    <Text style={styles.historyCardTitle} numberOfLines={1}>
-                                                        {displayName}
-                                                    </Text>
-                                                </View>
-                                                {dateStr ? (
-                                                    <Text style={styles.historyDateText}>{dateStr}</Text>
-                                                ) : null}
-                                            </View>
-
-                                            <Text style={styles.historyCardSnippet} numberOfLines={2}>
-                                                {item.value ? (
-                                                    item.value.startsWith("[{") ? "Saved conversation turns" : item.value
-                                                ) : "No preview"}
-                                            </Text>
-
-                                            <View style={styles.historyCardFooter}>
-                                                {item.expiresAt ? (
-                                                    <View style={styles.historyExpiryBadge}>
-                                                        <MaterialIcons name="schedule" size={11} color="#a1a1aa" />
-                                                        <Text style={styles.historyExpiryText}>
-                                                            {item.expiryLabel || "Expires"}
-                                                        </Text>
-                                                    </View>
-                                                ) : (
-                                                    <Text style={styles.historyExpiryText}>Permanent</Text>
-                                                )}
-
-                                                <Pressable
-                                                    onPress={() => setConfirmDeleteId(item.id)}
-                                                    hitSlop={8}
-                                                    style={{ padding: 4 }}
-                                                >
-                                                    <MaterialIcons name="delete-outline" size={16} color="#ef4444" />
-                                                </Pressable>
-                                            </View>
-                                        </Pressable>
-                                    );
-                                }}
-                                ListFooterComponent={
-                                    historyLoadingMore ? (
-                                        <View style={{ paddingVertical: 12, alignItems: "center" }}>
-                                            <ActivityIndicator size="small" color="#a78bfa" />
-                                        </View>
-                                    ) : null
-                                }
-                            />
-                        )}
-                    </SafeAreaView>
-                </View>
-            </Modal>
-
-            <ConfirmModal
-                visible={!!confirmDeleteId}
-                title="Delete Conversation"
-                description="Are you sure you want to delete this conversation from history?"
-                confirmText="Delete"
-                cancelText="Cancel"
-                onConfirm={() => {
-                    if (confirmDeleteId) void deleteHistoryItem(confirmDeleteId);
-                }}
-                onCancel={() => setConfirmDeleteId(null)}
-            />
-        </Animated.View>
-    );
+  return status;
 }
 
-// ─── Live Status Styles ───────────────────────────────────────────────────────
+export default function AdvisorOverlay() {
+  const { isAdvisorOpen, closeAdvisor } = useAdvisorContext();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
 
-const liveStyles = StyleSheet.create({
-    panel: {
-        marginBottom: 16,
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: "#2d2d2d",
-        backgroundColor: "#1a1a1a",
-        padding: 14,
-        gap: 10,
-    },
-    headerRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-    },
-    phaseText: {
-        flex: 1,
-        color: "#c4c7c8",
-        fontSize: 13,
-        lineHeight: 18,
-        fontFamily: "Inter",
-    },
-    doneText: {
-        color: "#34d399",
-    },
-    iterBadge: {
-        borderRadius: 6,
-        backgroundColor: "#252525",
-        paddingHorizontal: 7,
-        paddingVertical: 3,
-    },
-    iterText: {
-        color: "#8e9192",
-        fontSize: 10,
-        fontFamily: "JetBrains Mono",
-        letterSpacing: 0.5,
-    },
-    toolList: {
-        gap: 7,
-        marginTop: 2,
-        paddingLeft: 4,
-        borderLeftWidth: 1,
-        borderLeftColor: "#2d2d2d",
-        marginLeft: 3,
-        paddingTop: 2,
-    },
-    toolRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 7,
-    },
-    toolName: {
-        flex: 1,
-        color: "#8e9192",
-        fontSize: 12,
-        lineHeight: 16,
-        fontFamily: "Inter",
-    },
-    rowCount: {
-        color: "#34d399",
-        fontSize: 11,
-        fontFamily: "JetBrains Mono",
-        letterSpacing: 0.3,
-    },
-});
+  const [tab, setTab] = useState<"chat" | "history">("chat");
+  const [conversationId, setConversationId] = useState(() => `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+  const [threads, setThreads] = useState<ChatTurn[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(true);
 
-// ─── Markdown & Screen Styles ─────────────────────────────────────────────────
+  // History state
+  const [searchText, setSearchText] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [history, setHistory] = useState<SavedConversation[]>([]);
+  const [histPage, setHistPage] = useState(1);
+  const [histHasMore, setHistHasMore] = useState(false);
+  const [histTotal, setHistTotal] = useState(0);
+  const [histLoading, setHistLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SavedConversation | null>(null);
 
-const markdownStyles = {
-    body: { color: "#c4c7c8", fontSize: 14, lineHeight: 20, fontFamily: "Inter" },
-    strong: { color: "#e5e2e1" },
-    paragraph: { marginTop: 0, marginBottom: 10 },
-    bullet_list: { marginTop: 6, marginBottom: 8 },
-    ordered_list: { marginTop: 6, marginBottom: 8 },
-    list_item: { color: "#c4c7c8", marginBottom: 4 },
-};
+  const inFlightRef = useRef(false);
+  const scrollRef = useRef<ScrollView>(null);
+  const liveStatus = useStatusPoller(activeRequestId, loading);
 
-const userMarkdownStyles = {
-    ...markdownStyles,
-    body: { color: "#e5e2e1", fontSize: 14, lineHeight: 20, fontFamily: "Inter" },
-    paragraph: { marginTop: 0, marginBottom: 0 },
-};
+  // Handle Android back button
+  useEffect(() => {
+    if (!isAdvisorOpen) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeAdvisor();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isAdvisorOpen, closeAdvisor]);
+
+  // Load cached/live suggestions
+  useEffect(() => {
+    if (!isAdvisorOpen) return;
+    let mounted = true;
+    (async () => {
+      try {
+        const cached = await AsyncStorage.getItem(SUGGESTIONS_CACHE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached) as { ts: number; items: string[] };
+          if (Date.now() - parsed.ts < SUGGESTIONS_TTL_MS && Array.isArray(parsed.items) && parsed.items.length > 0) {
+            if (mounted) {
+              setSuggestions(parsed.items);
+              setSuggestionsLoading(false);
+            }
+            return;
+          }
+        }
+        const res = await fetch(apiUrl("/api/ai/advisor/suggestions"));
+        if (!res.ok) return;
+        const json = await res.json();
+        const list = Array.isArray(json?.suggestions) ? json.suggestions : [];
+        if (list.length > 0 && mounted) {
+          setSuggestions(list);
+          AsyncStorage.setItem(SUGGESTIONS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: list })).catch(() => {});
+        }
+      } catch {
+        // leave empty on failure instead of fabricating suggestions
+      } finally {
+        if (mounted) setSuggestionsLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [isAdvisorOpen]);
+
+  // Debounce history search
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchText.trim()), 320);
+    return () => clearTimeout(t);
+  }, [searchText]);
+
+  const fetchHistory = useCallback(
+    async (page = 1, append = false) => {
+      setHistLoading(true);
+      try {
+        const params = new URLSearchParams({ page: String(page), limit: "15" });
+        if (debouncedSearch) params.set("q", debouncedSearch);
+        const res = await fetch(apiUrl(`/api/ai/conversations?${params.toString()}`));
+        const json = await res.json();
+        if (json?.ok) {
+          const items = (json.conversations ?? []) as SavedConversation[];
+          setHistory((prev) => (append ? [...prev, ...items] : items));
+          setHistPage(json.pagination?.page ?? page);
+          setHistHasMore(Boolean(json.pagination?.hasMore));
+          setHistTotal(json.pagination?.total ?? items.length);
+        }
+      } catch {
+        // ignore transient error
+      } finally {
+        setHistLoading(false);
+      }
+    },
+    [debouncedSearch],
+  );
+
+  useEffect(() => {
+    if (!isAdvisorOpen || (tab !== "history" && histTotal !== 0)) return;
+    const timer = setTimeout(() => {
+      void fetchHistory(1, false);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isAdvisorOpen, tab, fetchHistory, histTotal]);
+
+  const send = useCallback(
+    async (override?: string) => {
+      const q = (override ?? input).trim();
+      if (!q || inFlightRef.current) return;
+      inFlightRef.current = true;
+
+      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const prevTurns = threads;
+
+      setTab("chat");
+      setActiveRequestId(requestId);
+      setThreads((prev) => [...prev, { question: q, response: null }]);
+      if (!override) setInput("");
+      setLoading(true);
+
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
+
+      try {
+        const historyPayload = prevTurns.slice(-8).map((turn) => ({
+          question: turn.question,
+          response: turn.response?.narrative || "",
+        }));
+
+        const res = await fetch(apiUrl("/api/ai/advisor"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: q, history: historyPayload, requestId }),
+        });
+
+        let reply: AdvisorResponse;
+        const ct = res.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+          const data = await res.json();
+          reply = {
+            narrative:
+              typeof data?.narrative === "string"
+                ? data.narrative
+                : typeof data?.error === "string"
+                  ? data.error
+                  : JSON.stringify(data),
+            artifacts: Array.isArray(data?.artifacts) ? data.artifacts : [],
+          };
+        } else {
+          reply = { narrative: (await res.text()).trim() || "No response", artifacts: [] };
+        }
+
+        const runAt = new Date().toISOString();
+        setThreads((prev) => {
+          if (!prev.length) return prev;
+          const next = [...prev];
+          next[next.length - 1] = { ...next[next.length - 1], response: reply, runAt };
+          return next;
+        });
+
+        if (reply.narrative.trim()) {
+          const savedTurns = [...prevTurns, { question: q, response: reply, runAt }];
+          fetch(apiUrl("/api/ai/memory"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              conversationId,
+              question: q,
+              response: reply,
+              value: JSON.stringify(savedTurns),
+              tags: ["chat", "advisor"],
+            }),
+          }).catch(() => {});
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setThreads((prev) => {
+          if (!prev.length) return prev;
+          const next = [...prev];
+          next[next.length - 1] = {
+            ...next[next.length - 1],
+            response: { narrative: `Error: ${msg}`, artifacts: [] },
+          };
+          return next;
+        });
+      } finally {
+        setLoading(false);
+        setActiveRequestId(null);
+        inFlightRef.current = false;
+        setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+      }
+    },
+    [input, threads, conversationId],
+  );
+
+  const handleNewChat = () => {
+    setConversationId(`chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+    setThreads([]);
+    setTab("chat");
+  };
+
+  const handleDeleteChat = async () => {
+    if (!deleteTarget) return;
+    try {
+      await fetch(apiUrl(`/api/ai/memory?id=${encodeURIComponent(deleteTarget.id)}`), {
+        method: "DELETE",
+      });
+      setHistory((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      setHistTotal((n) => Math.max(0, n - 1));
+      setDeleteTarget(null);
+      showToast("Conversation deleted");
+    } catch {
+      showToast("Failed to delete conversation", "error");
+    }
+  };
+
+  const mdStyles = useMemo(
+    () => ({
+      body: { color: colors.textPrimary, fontFamily: "Inter", fontSize: 13.5, lineHeight: 21 },
+      strong: { color: colors.textPrimary, fontWeight: "700" as const },
+      paragraph: { marginTop: 0, marginBottom: 8 },
+      heading2: { color: colors.textPrimary, fontFamily: "Hanken Grotesk", fontSize: 15, fontWeight: "600" as const },
+      bullet_list_icon: { color: colors.accent },
+      code_inline: { backgroundColor: colors.bgElevated, color: colors.accent, borderRadius: 4, paddingHorizontal: 4 },
+    }),
+    [colors],
+  );
+
+  if (!isAdvisorOpen) return null;
+
+  return (
+    <Modal visible={isAdvisorOpen} transparent animationType="slide" onRequestClose={closeAdvisor} statusBarTranslucent>
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.backdrop }]} onPress={closeAdvisor} />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.bgCanvas,
+              paddingBottom: Math.max(insets.bottom + 14, 24),
+            },
+          ]}
+        >
+          <View style={[styles.handle, { backgroundColor: colors.dividerStrong }]} />
+
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>North Advisor</Text>
+              <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                Live financial context · Confirms changes
+              </Text>
+            </View>
+            <Pressable
+              onPress={closeAdvisor}
+              accessibilityLabel="Close advisor"
+              style={[styles.closeBtn, { backgroundColor: colors.bgElevated }]}
+            >
+              <Feather name="x" size={16} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+
+          {/* Current / History Switch */}
+          <View style={styles.switchBar}>
+            <View style={styles.switchLeft}>
+              <Pressable
+                onPress={() => setTab("chat")}
+                style={[
+                  styles.tabPill,
+                  { backgroundColor: tab === "chat" ? colors.accentContainer : colors.bgElevated },
+                ]}
+              >
+                <Text style={{ color: tab === "chat" ? colors.accentContainerText : colors.textSecondary, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>
+                  Current
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setTab("history")}
+                style={[
+                  styles.tabPill,
+                  { backgroundColor: tab === "history" ? colors.accentContainer : colors.bgElevated },
+                ]}
+              >
+                <Text style={{ color: tab === "history" ? colors.accentContainerText : colors.textSecondary, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>
+                  History ({histTotal})
+                </Text>
+              </Pressable>
+            </View>
+            <Pressable onPress={handleNewChat}>
+              <Text style={{ color: colors.accent, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>
+                + New chat
+              </Text>
+            </Pressable>
+          </View>
+
+          {tab === "chat" ? (
+            <>
+              <ScrollView
+                ref={scrollRef}
+                style={styles.threadScroll}
+                contentContainerStyle={styles.threadContent}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                {threads.length === 0 ? (
+                  <View style={styles.emptyWrap}>
+                    <View style={[styles.emptyIconCircle, { backgroundColor: colors.bgSurface }]}>
+                      <SparkIcon size={24} />
+                    </View>
+                    <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                      Ask anything about your finances
+                    </Text>
+                    <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                      Analyze cashflow, goals, reserves, or request edits with confirmation.
+                    </Text>
+
+                    {suggestionsLoading ? (
+                      <AdvisorSuggestionsSkeleton />
+                    ) : suggestions.length > 0 ? (
+                      <View style={styles.suggestStack}>
+                        {suggestions.slice(0, 3).map((s) => (
+                          <Pressable
+                            key={s}
+                            onPress={() => void send(s)}
+                            style={({ pressed }) => [
+                              styles.suggestCard,
+                              { backgroundColor: colors.bgSurface, opacity: pressed ? 0.78 : 1 },
+                            ]}
+                          >
+                            <Text style={[styles.suggestText, { color: colors.textPrimary }]}>
+                              {s}
+                            </Text>
+                            <Feather name="arrow-up-right" size={16} color={colors.accent} />
+                          </Pressable>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : (
+                  threads.map((turn, idx) => (
+                    <View key={`${idx}-${turn.runAt ?? "p"}`} style={{ gap: 10 }}>
+                      <View style={[styles.userBubble, { backgroundColor: colors.bgElevated }]}>
+                        <Text style={[styles.userText, { color: colors.textPrimary }]}>{turn.question}</Text>
+                      </View>
+
+                      {turn.response ? (
+                        <View style={{ gap: 10 }}>
+                          <View style={styles.assistantLabel}>
+                            <SparkIcon size={14} />
+                            <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11, fontWeight: "600" }}>
+                              North
+                            </Text>
+                          </View>
+                          {turn.response.narrative ? (
+                            <Markdown style={mdStyles}>{turn.response.narrative}</Markdown>
+                          ) : null}
+                          {Array.isArray(turn.response.artifacts) && turn.response.artifacts.length > 0 ? (
+                            <ArtifactRenderer
+                              artifacts={turn.response.artifacts}
+                              onAction={(cmd) => void send(cmd)}
+                              onSubmitForm={(cmd) => void send(cmd)}
+                            />
+                          ) : null}
+                        </View>
+                      ) : idx === threads.length - 1 && liveStatus ? (
+                        <View style={[styles.statusCard, { backgroundColor: colors.bgSurface }]}>
+                          <View style={styles.statusHead}>
+                            <ActivityIndicator size="small" color={colors.accent} />
+                            <Text style={[styles.statusMsg, { color: colors.textPrimary }]} numberOfLines={2}>
+                              {liveStatus.message}
+                            </Text>
+                          </View>
+                          {liveStatus.toolCalls.map((tc, i) => (
+                            <View key={`${tc.name}-${i}`} style={styles.toolRow}>
+                              <Feather
+                                name={tc.done ? "check" : "database"}
+                                size={12}
+                                color={tc.done ? colors.pos : colors.accent}
+                              />
+                              <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 11, flex: 1 }}>
+                                {toolLabel(tc.name)}
+                              </Text>
+                              {tc.done && tc.rowCount !== undefined ? (
+                                <Text style={{ color: colors.pos, fontFamily: "Inter", fontSize: 10 }}>
+                                  {tc.rowCount} rows
+                                </Text>
+                              ) : null}
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+
+              {/* Input bar */}
+              <View style={[styles.inputBar, { backgroundColor: colors.bgSurface }]}>
+                <TextInput
+                  value={input}
+                  onChangeText={setInput}
+                  placeholder="Ask North..."
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.textInput, { color: colors.textPrimary }]}
+                  onSubmitEditing={() => void send()}
+                  returnKeyType="send"
+                  editable={!loading}
+                />
+                <Pressable
+                  disabled={loading || !input.trim()}
+                  onPress={() => void send()}
+                  style={[
+                    styles.sendBtn,
+                    {
+                      backgroundColor: input.trim() && !loading ? colors.ctaBg : colors.bgHighest,
+                    },
+                  ]}
+                >
+                  {loading ? (
+                    <ActivityIndicator size="small" color={colors.accent} />
+                  ) : (
+                    <Feather
+                      name="arrow-up"
+                      size={16}
+                      color={input.trim() ? colors.ctaText : colors.textMuted}
+                    />
+                  )}
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <View style={{ flex: 1, gap: 12 }}>
+              <View style={[styles.searchBox, { backgroundColor: colors.bgElevated }]}>
+                <Feather name="search" size={14} color={colors.textMuted} />
+                <TextInput
+                  value={searchText}
+                  onChangeText={setSearchText}
+                  placeholder="Search saved conversations..."
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.searchInput, { color: colors.textPrimary }]}
+                />
+                {searchText ? (
+                  <Pressable onPress={() => setSearchText("")}>
+                    <Feather name="x" size={14} color={colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <FlatList
+                data={history}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={{ paddingBottom: 16 }}
+                onEndReached={() => {
+                  if (histHasMore && !histLoading) void fetchHistory(histPage + 1, true);
+                }}
+                onEndReachedThreshold={0.4}
+                ListEmptyComponent={
+                  histLoading ? (
+                    <AdvisorHistorySkeleton />
+                  ) : (
+                    <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 12, textAlign: "center", marginTop: 32 }}>
+                      No saved conversations yet.
+                    </Text>
+                  )
+                }
+                renderItem={({ item }) => (
+                  <View style={[styles.histRow, { borderBottomColor: colors.divider, backgroundColor: colors.bgElevated }]}>
+                    <Pressable
+                      onPress={() => {
+                        setThreads(parseTurns(item.value));
+                        setConversationId(item.key.replace(/^chat:/, ""));
+                        setTab("chat");
+                        showToast("Loaded conversation");
+                      }}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }} numberOfLines={1}>
+                        {item.name || "AI Conversation"}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11, marginTop: 2 }}>
+                        {item.updatedAt
+                          ? new Date(item.updatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+                          : ""}
+                        {item.expiryLabel ? ` · ${item.expiryLabel}` : ""}
+                      </Text>
+                    </Pressable>
+                    <Pressable onPress={() => setDeleteTarget(item)} style={{ padding: 6 }}>
+                      <Feather name="trash-2" size={15} color={colors.neg} />
+                    </Pressable>
+                  </View>
+                )}
+              />
+            </View>
+          )}
+        </View>
+      </KeyboardAvoidingView>
+
+      <ConfirmModal
+        visible={Boolean(deleteTarget)}
+        title="Delete Conversation"
+        description={`Delete "${deleteTarget?.name || "this conversation"}"?`}
+        onConfirm={() => void handleDeleteChat()}
+        onCancel={() => setDeleteTarget(null)}
+      />
+    </Modal>
+  );
+}
 
 const styles = StyleSheet.create({
-    overlayWrapper: {
-        position: "absolute",
-        overflow: "hidden",
-        backgroundColor: "#131313",
-        zIndex: 100, // Above everything
-        elevation: 100,
-    },
-    safeArea: { flex: 1, backgroundColor: "#131313" },
-    screen: { flex: 1, backgroundColor: "#131313" },
-    topBar: {
-        height: 64,
-        paddingHorizontal: 24,
-        borderBottomWidth: 1,
-        borderBottomColor: "#444748",
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-    },
-    topBarButton: { flexDirection: "row", alignItems: "center", gap: 10 },
-    topBarTitle: {
-        color: "#e5e2e1",
-        fontSize: 12,
-        lineHeight: 18,
-        fontFamily: "JetBrains Mono",
-        fontWeight: "700",
-        letterSpacing: 2,
-    },
-    closeButton: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-    headerIconButton: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: "rgba(167, 139, 250, 0.14)",
-        borderWidth: 1,
-        borderColor: "rgba(167, 139, 250, 0.28)",
-    },
-    newChatButton: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 16,
-        backgroundColor: "rgba(167, 139, 250, 0.15)",
-        borderWidth: 1,
-        borderColor: "rgba(167, 139, 250, 0.3)",
-    },
-    newChatText: {
-        color: "#a78bfa",
-        fontSize: 12,
-        fontFamily: "Inter",
-        fontWeight: "600",
-    },
-    scroll: { flex: 1 },
-    scrollContent: {
-        alignSelf: "center",
-        width: "100%",
-        paddingHorizontal: 24,
-        paddingTop: 28,
-        paddingBottom: 24,
-    },
-    emptyWrap: { marginBottom: 24 },
-    emptyCard: {
-        borderRadius: 18,
-        borderWidth: 1,
-        borderColor: "#444748",
-        backgroundColor: "#1c1b1b",
-        padding: 18,
-    },
-    emptyTitleRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-    },
-    emptyTitle: {
-        color: "#e5e2e1",
-        fontSize: 24,
-        lineHeight: 32,
-        fontFamily: "Hanken Grotesk",
-        fontWeight: "700",
-        letterSpacing: -0.2,
-    },
-    aiLiveBadge: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 5,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: "#4c3d72",
-        backgroundColor: "#1e1530",
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-    },
-    aiLiveText: {
-        color: "#a78bfa",
-        fontSize: 10,
-        fontFamily: "JetBrains Mono",
-        fontWeight: "700",
-        letterSpacing: 1,
-    },
-    emptyBody: { marginTop: 8, color: "#c4c7c8", fontSize: 14, lineHeight: 20, fontFamily: "Inter" },
-    quickPromptWrap: { marginTop: 16, gap: 10 },
-    quickPrompt: {
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: "#444748",
-        backgroundColor: "#2a2a2a",
-        paddingVertical: 12,
-        paddingHorizontal: 14,
-        flexDirection: "row",
-        alignItems: "center",
-    },
-    quickPromptSkeleton: {
-        opacity: 0.5,
-    },
-    skeletonLine: {
-        height: 13,
-        borderRadius: 6,
-        backgroundColor: "#3a3a3a",
-    },
-    quickPromptText: { color: "#e5e2e1", fontSize: 13, lineHeight: 18, fontFamily: "Inter", flex: 1 },
-    turn: { marginBottom: 24, gap: 16 },
-    userRow: { alignItems: "flex-end" },
-    userBubble: {
-        maxWidth: "86%",
-        borderRadius: 16,
-        borderTopRightRadius: 4,
-        borderWidth: 1,
-        borderColor: "#444748",
-        backgroundColor: "#1c1b1b",
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        shadowColor: "#000000",
-        shadowOpacity: 0.24,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 3,
-    },
-    userText: { color: "#e5e2e1", fontSize: 14, lineHeight: 20, fontFamily: "Inter" },
-    aiWrap: { alignItems: "center" },
-    aiCard: { width: "100%", backgroundColor: "#131313", paddingVertical: 16 },
-    aiTitle: {
-        color: "#e5e2e1",
-        fontSize: 18,
-        lineHeight: 24,
-        fontFamily: "Hanken Grotesk",
-        fontWeight: "700",
-        marginBottom: 10,
-    },
-    lastRun: {
-        marginTop: 12,
-        color: "#8e9192",
-        fontSize: 10,
-        lineHeight: 14,
-        letterSpacing: 1,
-        textTransform: "uppercase",
-        fontFamily: "JetBrains Mono",
-        fontWeight: "700",
-    },
-    loadingRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
-    loadingText: { color: "#c4c7c8", fontSize: 13, lineHeight: 18, fontFamily: "Inter" },
-    inputDock: {
-        backgroundColor: "#1c1b1b",
-        borderTopWidth: 1,
-        borderTopColor: "#444748",
-        paddingTop: 16,
-        paddingBottom: 16,
-        paddingHorizontal: 24,
-    },
-    inputShell: {
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: "#444748",
-        backgroundColor: "#0e0e0e",
-        padding: 4,
-        flexDirection: "row",
-        alignItems: "flex-end",
-        gap: 8,
-        shadowColor: "#000000",
-        shadowOpacity: 0.32,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 8 },
-        elevation: 8,
-    },
-    input: {
-        flex: 1,
-        color: "#e5e2e1",
-        fontSize: 14,
-        lineHeight: 20,
-        fontFamily: "Inter",
-        paddingHorizontal: 14,
-        paddingTop: 14,
-        paddingBottom: 14,
-        minHeight: 56,
-        maxHeight: 200,
-    },
-    sendButton: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: "#ffffff",
-        marginBottom: 4,
-    },
-    sendPressed: { opacity: 0.9 },
-    sendDisabled: { opacity: 0.72 },
-    errorText: { marginTop: 10, color: "#ffb4ab", fontSize: 12, lineHeight: 18, fontFamily: "Inter" },
-    pressed: { opacity: 0.85 },
-    // Past Conversations History Modal Styles
-    historyOverlay: {
-        flex: 1,
-        backgroundColor: "rgba(0,0,0,0.85)",
-        justifyContent: "flex-end",
-    },
-    historyModalContent: {
-        height: "85%",
-        backgroundColor: "#171819",
-        borderTopLeftRadius: 20,
-        borderTopRightRadius: 20,
-        borderWidth: 1,
-        borderColor: "#444748",
-        padding: 16,
-    },
-    historyHeader: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        paddingBottom: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: "rgba(68,71,72,0.3)",
-    },
-    historyTitle: {
-        color: "#ffffff",
-        fontFamily: "Hanken Grotesk",
-        fontSize: 18,
-        fontWeight: "700",
-    },
-    historyCountBadge: {
-        backgroundColor: "rgba(167,139,250,0.15)",
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: 8,
-    },
-    historyCountText: {
-        color: "#a78bfa",
-        fontFamily: "JetBrains Mono",
-        fontSize: 11,
-        fontWeight: "600",
-    },
-    historyCloseBtn: {
-        padding: 4,
-    },
-    historySearchRow: {
-        flexDirection: "row",
-        alignItems: "center",
-        backgroundColor: "#0e0e0e",
-        borderWidth: 1,
-        borderColor: "rgba(68,71,72,0.4)",
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        height: 42,
-        marginVertical: 12,
-        gap: 8,
-    },
-    historySearchInput: {
-        flex: 1,
-        color: "#ffffff",
-        fontFamily: "Inter",
-        fontSize: 13,
-    },
-    historyCard: {
-        backgroundColor: "#131313",
-        borderWidth: 1,
-        borderColor: "rgba(68,71,72,0.3)",
-        borderRadius: 12,
-        padding: 12,
-        marginBottom: 8,
-        gap: 6,
-    },
-    historyCardActive: {
-        borderColor: "rgba(167,139,250,0.6)",
-        backgroundColor: "rgba(167,139,250,0.08)",
-    },
-    historyCardTitle: {
-        color: "#ffffff",
-        fontFamily: "Hanken Grotesk",
-        fontSize: 14,
-        fontWeight: "600",
-        flex: 1,
-    },
-    historyCardSnippet: {
-        color: "#8e9192",
-        fontFamily: "Inter",
-        fontSize: 12,
-        lineHeight: 16,
-    },
-    historyCardFooter: {
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        marginTop: 4,
-    },
-    historyExpiryBadge: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 4,
-        backgroundColor: "rgba(255,255,255,0.06)",
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        borderRadius: 6,
-    },
-    historyExpiryText: {
-        color: "#a1a1aa",
-        fontFamily: "Inter",
-        fontSize: 10,
-        fontWeight: "500",
-    },
-    historyDateText: {
-        color: "#71717a",
-        fontFamily: "Inter",
-        fontSize: 10,
-    },
+  root: { flex: 1, justifyContent: "flex-end" },
+  sheet: { height: "88%", borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, gap: 12 },
+  handle: { width: 36, height: 4, borderRadius: 999, alignSelf: "center", marginTop: 10 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  title: { fontFamily: "Hanken Grotesk", fontSize: 17, fontWeight: "600" },
+  subtitle: { fontFamily: "Inter", fontSize: 11, marginTop: 1 },
+  closeBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  switchBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  switchLeft: { flexDirection: "row", gap: 6 },
+  tabPill: { paddingHorizontal: 13, paddingVertical: 7, borderRadius: 999 },
+  threadScroll: { flex: 1 },
+  threadContent: { gap: 16, paddingBottom: 16 },
+  emptyWrap: { alignItems: "center", justifyContent: "center", paddingTop: 28, gap: 10 },
+  emptyIconCircle: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
+  emptyTitle: { fontFamily: "Hanken Grotesk", fontSize: 17, fontWeight: "600", marginTop: 2 },
+  emptySub: { fontFamily: "Inter", fontSize: 12, textAlign: "center", maxWidth: 280, lineHeight: 18 },
+  suggestStack: { width: "100%", gap: 10, marginTop: 14 },
+  suggestCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  suggestText: { flex: 1, fontFamily: "Inter", fontSize: 13, fontWeight: "500", lineHeight: 19 },
+  userBubble: { alignSelf: "flex-end", maxWidth: "85%", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
+  userText: { fontFamily: "Inter", fontSize: 13.5, lineHeight: 20 },
+  assistantLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
+  statusCard: { borderRadius: 18, padding: 14, gap: 8 },
+  statusHead: { flexDirection: "row", alignItems: "center", gap: 10 },
+  statusMsg: { fontFamily: "Inter", fontSize: 12, fontWeight: "500", flex: 1 },
+  toolRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 6 },
+  inputBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 999,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+    marginTop: 4,
+    marginBottom: 8,
+    gap: 8,
+  },
+  textInput: { flex: 1, fontFamily: "Inter", fontSize: 13, paddingVertical: 6 },
+  sendBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  searchBox: { height: 42, borderRadius: 21, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 8 },
+  searchInput: { flex: 1, fontFamily: "Inter", fontSize: 13, paddingVertical: 0 },
+  histRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderRadius: 12, marginBottom: 6, gap: 10 },
 });
