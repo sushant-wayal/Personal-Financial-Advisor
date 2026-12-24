@@ -15,6 +15,7 @@ import { useTheme } from "../../providers/ThemeProvider";
 import { useAlert } from "../../providers/AlertProvider";
 import type { EmergencyFundData } from "../../types/goal";
 import {
+  AnimatedBar,
   EmptyStateCard,
   TonalCard,
   TonalSub,
@@ -143,13 +144,8 @@ export function SafetyTab({
             {ef.monthsToComplete ? ` · ${ef.monthsToComplete} mo left` : ""}
           </Text>
         ) : null}
-        <View style={[styles.track, { backgroundColor: colors.bgSurface }]}>
-          <View
-            style={[
-              styles.fill,
-              { width: `${pct}%`, backgroundColor: progressColor(pct, colors) },
-            ]}
-          />
+        <View style={{ marginTop: 10 }}>
+          <AnimatedBar pct={pct} color={progressColor(pct, colors)} trackColor={colors.bgSurface} />
         </View>
         {!isComplete ? (
           <View style={[styles.modePill, { backgroundColor: colors.bgSurface }]}>

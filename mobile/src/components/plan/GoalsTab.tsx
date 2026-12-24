@@ -25,6 +25,7 @@ import type { Goal } from "../../types/goal";
 import { DatePickerModal, fullDateLabel, toDateKey } from "../DatePickerModal";
 import { ConfirmModal } from "../ConfirmModal";
 import {
+  AnimatedBar,
   BottomSheet,
   EmptyStateCard,
   SparkIcon,
@@ -385,15 +386,15 @@ export function GoalsTab({
                 <View style={styles.conflictBars}>
                   <View style={styles.barRow}>
                     <Text style={[styles.barLabel, { color: colors.textMuted }]}>Capacity</Text>
-                    <View style={[styles.barTrack, { backgroundColor: colors.bgElevated }]}>
-                      <View style={[styles.barFill, { width: `${Math.min(100, (capVal / maxBar) * 100)}%`, backgroundColor: colors.pos }]} />
+                    <View style={{ flex: 1 }}>
+                      <AnimatedBar pct={Math.min(100, (capVal / maxBar) * 100)} color={colors.pos} trackColor={colors.bgElevated} />
                     </View>
                     <Text style={[styles.barVal, { color: colors.textPrimary }]}>{monthlyCapacityLabel}</Text>
                   </View>
                   <View style={styles.barRow}>
                     <Text style={[styles.barLabel, { color: colors.textMuted }]}>Needed</Text>
-                    <View style={[styles.barTrack, { backgroundColor: colors.bgElevated }]}>
-                      <View style={[styles.barFill, { width: `${Math.min(100, (needVal / maxBar) * 100)}%`, backgroundColor: tone }]} />
+                    <View style={{ flex: 1 }}>
+                      <AnimatedBar pct={Math.min(100, (needVal / maxBar) * 100)} color={tone} trackColor={colors.bgElevated} />
                     </View>
                     <Text style={[styles.barVal, { color: tone }]}>{totalRecommendedLabel}</Text>
                   </View>
@@ -524,14 +525,7 @@ export function GoalsTab({
                         </Text>
                         <Text style={[styles.progPct, { color: progressColor(pct, colors) }]}>{pct}%</Text>
                       </View>
-                      <View style={[styles.track, { backgroundColor: colors.bgElevated }]}>
-                        <View
-                          style={[
-                            styles.fill,
-                            { width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: progressColor(pct, colors) },
-                          ]}
-                        />
-                      </View>
+                      <AnimatedBar pct={pct} color={progressColor(pct, colors)} trackColor={colors.bgElevated} />
                       <View style={[styles.goalFoot, { borderTopColor: colors.divider }]}>
                         <Text style={[styles.goalFootText, { color: colors.textMuted }]}>
                           Spent on goal:{" "}

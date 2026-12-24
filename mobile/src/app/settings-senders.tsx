@@ -17,7 +17,7 @@ import { clearClientCache } from "../lib/clientCache";
 import { useTheme } from "../providers/ThemeProvider";
 import { useAlert } from "../providers/AlertProvider";
 import { NorthHeader } from "../components/NorthHeader";
-import { TonalCard, useToast } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, TonalCard, useToast } from "../components/ui/NorthPrimitives";
 import { SettingsSkeleton } from "../components/ui/NorthSkeletons";
 
 export default function SendersSettingsScreen() {
@@ -95,7 +95,8 @@ export default function SendersSettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader title="Gmail Senders" showBack onBack={() => router.back()} showAsk={false} />
       {loading ? (
         <SettingsSkeleton />

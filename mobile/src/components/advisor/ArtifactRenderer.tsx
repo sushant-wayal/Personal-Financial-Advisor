@@ -9,7 +9,7 @@ import {
   updateHorizontalScroll,
 } from "../../lib/horizontalScrollPriority";
 import { formatIndianAmountInput, parseIndianAmountInput } from "../../providers/CurrencyProvider";
-import { NorthSwitch, TonalCard, TonalSub, progressColor } from "../ui/NorthPrimitives";
+import { AnimatedBar, NorthSwitch, TonalCard, TonalSub, progressColor } from "../ui/NorthPrimitives";
 import type {
   AdvisorActionConfirmation,
   AdvisorArtifact,
@@ -339,9 +339,7 @@ export function GoalCard({
       badgeBg={progress < 35 ? colors.negSoft : progress < 75 ? colors.warnSoft : colors.posSoft}
     >
       <View style={styles.stackGapSmall}>
-        <View style={[styles.progressTrack, { backgroundColor: colors.bgElevated }]}>
-          <View style={[styles.progressFill, { width: `${progress}%`, backgroundColor: fg }]} />
-        </View>
+        <AnimatedBar pct={progress} color={fg} trackColor={colors.bgElevated} />
         {(currentLabel || targetLabel) ? (
           <View style={styles.metricGrid}>
             {currentLabel ? <MetricBlock label="Saved" value={currentLabel} /> : null}

@@ -21,7 +21,7 @@ import { useAdvisorContext } from "../../providers/AdvisorProvider";
 import { useTheme } from "../../providers/ThemeProvider";
 import ArtifactRenderer from "./ArtifactRenderer";
 import { ConfirmModal } from "../ConfirmModal";
-import { SparkIcon, useToast } from "../ui/NorthPrimitives";
+import { GeminiAmbientGlow, GeminiBorderRing, MotionReveal, SparkIcon, useToast } from "../ui/NorthPrimitives";
 import { AdvisorHistorySkeleton, AdvisorSuggestionsSkeleton } from "../ui/NorthSkeletons";
 import { apiUrl } from "../../lib/apiBaseUrl";
 import type { AdvisorResponse } from "../../types/advisor";
@@ -424,9 +424,11 @@ export default function AdvisorOverlay() {
             {
               backgroundColor: colors.bgCanvas,
               paddingBottom: Math.max(insets.bottom + 14, 24),
+              overflow: "hidden",
             },
           ]}
         >
+          <GeminiAmbientGlow pulse={loading} style={{ height: 220 }} />
           <View style={[styles.handle, { backgroundColor: colors.dividerStrong }]} />
 
           {/* Header */}
@@ -490,7 +492,8 @@ export default function AdvisorOverlay() {
               >
                 {threads.length === 0 ? (
                   <View style={styles.emptyWrap}>
-                    <View style={[styles.emptyIconCircle, { backgroundColor: colors.bgSurface }]}>
+                    <View style={[styles.emptyIconCircle, { backgroundColor: colors.bgSurface, overflow: "hidden" }]}>
+                      <GeminiAmbientGlow />
                       <SparkIcon size={24} />
                     </View>
                     <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
@@ -524,7 +527,7 @@ export default function AdvisorOverlay() {
                   </View>
                 ) : (
                   threads.map((turn, idx) => (
-                    <View key={`${idx}-${turn.runAt ?? "p"}`} style={{ gap: 10 }}>
+                    <MotionReveal key={`${idx}-${turn.runAt ?? "p"}`} offsetY={8} style={{ gap: 10 }}>
                       <View style={[styles.userBubble, { backgroundColor: colors.bgElevated }]}>
                         <Text style={[styles.userText, { color: colors.textPrimary }]}>{turn.question}</Text>
                       </View>
@@ -575,44 +578,46 @@ export default function AdvisorOverlay() {
                           ))}
                         </View>
                       ) : null}
-                    </View>
+                    </MotionReveal>
                   ))
                 )}
               </ScrollView>
 
               {/* Input bar */}
-              <View style={[styles.inputBar, { backgroundColor: colors.bgSurface }]}>
-                <TextInput
-                  value={input}
-                  onChangeText={setInput}
-                  placeholder="Ask North..."
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.textInput, { color: colors.textPrimary }]}
-                  onSubmitEditing={() => void send()}
-                  returnKeyType="send"
-                  editable={!loading}
-                />
-                <Pressable
-                  disabled={loading || !input.trim()}
-                  onPress={() => void send()}
-                  style={[
-                    styles.sendBtn,
-                    {
-                      backgroundColor: input.trim() && !loading ? colors.ctaBg : colors.bgHighest,
-                    },
-                  ]}
-                >
-                  {loading ? (
-                    <ActivityIndicator size="small" color={colors.accent} />
-                  ) : (
-                    <Feather
-                      name="arrow-up"
-                      size={16}
-                      color={input.trim() ? colors.ctaText : colors.textMuted}
-                    />
-                  )}
-                </Pressable>
-              </View>
+              <GeminiBorderRing radius={26} active={loading} gradientId="northAdvisorInputRing" style={{ marginTop: 4, marginBottom: 8 }}>
+                <View style={[styles.inputBar, { backgroundColor: colors.bgSurface, marginTop: 0, marginBottom: 0 }]}>
+                  <TextInput
+                    value={input}
+                    onChangeText={setInput}
+                    placeholder="Ask North..."
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.textInput, { color: colors.textPrimary }]}
+                    onSubmitEditing={() => void send()}
+                    returnKeyType="send"
+                    editable={!loading}
+                  />
+                  <Pressable
+                    disabled={loading || !input.trim()}
+                    onPress={() => void send()}
+                    style={[
+                      styles.sendBtn,
+                      {
+                        backgroundColor: input.trim() && !loading ? colors.ctaBg : colors.bgHighest,
+                      },
+                    ]}
+                  >
+                    {loading ? (
+                      <ActivityIndicator size="small" color={colors.accent} />
+                    ) : (
+                      <Feather
+                        name="arrow-up"
+                        size={16}
+                        color={input.trim() ? colors.ctaText : colors.textMuted}
+                      />
+                    )}
+                  </Pressable>
+                </View>
+              </GeminiBorderRing>
             </>
           ) : (
             <View style={{ flex: 1, gap: 12 }}>

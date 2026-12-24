@@ -1,9 +1,9 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { useTheme } from "../providers/ThemeProvider";
 import { useAdvisorContext } from "../providers/AdvisorProvider";
-import { SparkIcon } from "./ui/NorthPrimitives";
+import { GeminiBorderRing, PressScale, SparkIcon } from "./ui/NorthPrimitives";
 
 export function NorthHeader({
   title,
@@ -27,17 +27,15 @@ export function NorthHeader({
     <View style={styles.header}>
       <View style={styles.left}>
         {showBack && onBack ? (
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel="Go back"
+            scaleTo={0.92}
             onPress={onBack}
-            style={({ pressed }) => [
-              styles.backBtn,
-              { backgroundColor: colors.bgSurface, opacity: pressed ? 0.75 : 1 },
-            ]}
+            style={[styles.backBtn, { backgroundColor: colors.bgSurface }]}
           >
             <Feather name="chevron-left" size={20} color={colors.textPrimary} />
-          </Pressable>
+          </PressScale>
         ) : null}
         <View style={styles.titleRow}>
           <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
@@ -53,18 +51,19 @@ export function NorthHeader({
 
       <View style={styles.right}>
         {showAsk ? (
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel="Ask North Advisor"
+            scaleTo={0.94}
             onPress={openAdvisor}
-            style={({ pressed }) => [
-              styles.askPill,
-              { backgroundColor: colors.bgSurface, opacity: pressed ? 0.8 : 1 },
-            ]}
           >
-            <SparkIcon size={15} />
-            <Text style={[styles.askLabel, { color: colors.textPrimary }]}>Ask</Text>
-          </Pressable>
+            <GeminiBorderRing radius={18} gradientId="northAskRing">
+              <View style={[styles.askPill, { backgroundColor: colors.bgSurface }]}>
+                <SparkIcon size={15} />
+                <Text style={[styles.askLabel, { color: colors.textPrimary }]}>Ask</Text>
+              </View>
+            </GeminiBorderRing>
+          </PressScale>
         ) : null}
         {rightAction}
       </View>
@@ -89,17 +88,15 @@ export function HeaderCircleButton({
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled}
+      scaleTo={0.9}
       onPress={onPress}
-      style={({ pressed }) => [
+      style={[
         styles.circleBtn,
-        {
-          backgroundColor: primary ? colors.ctaBg : colors.bgSurface,
-          opacity: disabled ? 0.5 : pressed ? 0.78 : 1,
-        },
+        { backgroundColor: primary ? colors.ctaBg : colors.bgSurface },
       ]}
     >
       {children ?? (
@@ -109,7 +106,7 @@ export function HeaderCircleButton({
           color={primary ? colors.ctaText : colors.textPrimary}
         />
       )}
-    </Pressable>
+    </PressScale>
   );
 }
 

@@ -22,6 +22,7 @@ import { useTheme } from "../../providers/ThemeProvider";
 import { useAlert } from "../../providers/AlertProvider";
 import { ConfirmModal } from "../ConfirmModal";
 import {
+  AnimatedBar,
   BottomSheet,
   DropdownSelect,
   EmptyStateCard,
@@ -258,17 +259,11 @@ export function BudgetsTab({
                         <Text style={{ color: colors.textMuted }}>/ {formatCurrencyAmount(limit, currencyCode)}</Text>
                       </Text>
                     </View>
-                    <View style={[styles.track, { backgroundColor: colors.bgElevated }]}>
-                      <View
-                        style={[
-                          styles.fill,
-                          {
-                            width: `${pct}%`,
-                            backgroundColor: over ? colors.neg : pct > 85 ? colors.warn : colors.accent,
-                          },
-                        ]}
-                      />
-                    </View>
+                    <AnimatedBar
+                      pct={pct}
+                      color={over ? colors.neg : pct > 85 ? colors.warn : colors.accent}
+                      trackColor={colors.bgElevated}
+                    />
                   </Pressable>
                   <Pressable
                     accessibilityLabel={`View ${catName} transactions`}

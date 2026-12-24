@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
+  Easing,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -15,7 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
+import Svg, { Defs, LinearGradient, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useTheme } from "../../providers/ThemeProvider";
 import { formatCurrencyAmount, getCurrencySymbol, getGlobalCurrencyCode } from "../../providers/CurrencyProvider";
 
@@ -79,6 +80,283 @@ export function SparkIcon({ size = 17 }: { size?: number }) {
   );
 }
 
+// ─── Gemini-style Restraint Gradients ─────────────────────────────────────────
+
+export function GeminiAmbientGlow({
+  intensity = "soft",
+  pulse = false,
+  style,
+}: {
+  intensity?: "soft" | "hero";
+  pulse?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { isDark } = useTheme();
+  const [opacity] = useState(() => new Animated.Value(1));
+
+  useEffect(() => {
+    if (!pulse) {
+      opacity.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 0.45, duration: 950, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 950, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, opacity]);
+
+  const blueAlpha = isDark ? (intensity === "hero" ? "0.14" : "0.13") : intensity === "hero" ? "0.06" : "0.055";
+  const violetAlpha = isDark ? (intensity === "hero" ? "0.11" : "0.10") : intensity === "hero" ? "0.045" : "0.045";
+  const roseAlpha = isDark ? "0.06" : "0.025";
+  const idPrefix = intensity === "hero" ? "gHero" : "gSoft";
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { opacity }, style]}
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 360 220" preserveAspectRatio="xMidYMin slice">
+        <Defs>
+          <RadialGradient id={`${idPrefix}Blue`} cx="12%" cy="4%" r="68%">
+            <Stop offset="0%" stopColor="#4285F4" stopOpacity={blueAlpha} />
+            <Stop offset="100%" stopColor="#4285F4" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id={`${idPrefix}Violet`} cx="82%" cy="6%" r="60%">
+            <Stop offset="0%" stopColor="#9B72CB" stopOpacity={violetAlpha} />
+            <Stop offset="100%" stopColor="#9B72CB" stopOpacity="0" />
+          </RadialGradient>
+          <RadialGradient id={`${idPrefix}Rose`} cx="55%" cy="24%" r="54%">
+            <Stop offset="0%" stopColor="#D96570" stopOpacity={roseAlpha} />
+            <Stop offset="100%" stopColor="#D96570" stopOpacity="0" />
+          </RadialGradient>
+        </Defs>
+        <Rect x="0" y="0" width="360" height="220" fill={`url(#${idPrefix}Blue)`} />
+        <Rect x="0" y="0" width="360" height="220" fill={`url(#${idPrefix}Violet)`} />
+        <Rect x="0" y="0" width="360" height="220" fill={`url(#${idPrefix}Rose)`} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+export function GeminiBorderRing({
+  radius,
+  strokeWidth = 1.15,
+  active = false,
+  gradientId = "gRing",
+  style,
+  children,
+}: {
+  radius: number;
+  strokeWidth?: number;
+  active?: boolean;
+  gradientId?: string;
+  style?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}) {
+  const { isDark } = useTheme();
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const baseAlpha = isDark ? 0.42 : 0.34;
+  const [opacity] = useState(() => new Animated.Value(baseAlpha));
+
+  useEffect(() => {
+    if (!active) {
+      Animated.timing(opacity, { toValue: baseAlpha, duration: 220, useNativeDriver: true }).start();
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, { toValue: 1, duration: 750, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.45, duration: 750, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [active, baseAlpha, opacity]);
+
+  const inset = strokeWidth / 2;
+
+  return (
+    <View
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (width !== size.width || height !== size.height) {
+          setSize({ width, height });
+        }
+      }}
+      style={[{ position: "relative", borderRadius: radius }, style]}
+    >
+      {children}
+      {size.width > 0 && size.height > 0 ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
+          <Svg width={size.width} height={size.height}>
+            <Defs>
+              <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor="#4285F4" />
+                <Stop offset="52%" stopColor="#9B72CB" />
+                <Stop offset="100%" stopColor="#D96570" />
+              </LinearGradient>
+            </Defs>
+            <Rect
+              x={inset}
+              y={inset}
+              width={Math.max(0, size.width - strokeWidth)}
+              height={Math.max(0, size.height - strokeWidth)}
+              rx={Math.max(0, radius - inset)}
+              ry={Math.max(0, radius - inset)}
+              fill="none"
+              stroke={`url(#${gradientId})`}
+              strokeWidth={strokeWidth}
+            />
+          </Svg>
+        </Animated.View>
+      ) : null}
+    </View>
+  );
+}
+
+// ─── Subtle Motion Primitives ─────────────────────────────────────────────────
+
+export function MotionReveal({
+  children,
+  delay = 0,
+  offsetY = 10,
+  style,
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  offsetY?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const [opacity] = useState(() => new Animated.Value(0));
+  const [translateY] = useState(() => new Animated.Value(offsetY));
+
+  useEffect(() => {
+    const anim = Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 260,
+        delay,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration: 300,
+        delay,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [delay, opacity, translateY]);
+
+  return (
+    <Animated.View style={[style, { opacity, transform: [{ translateY }] }]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+export function AnimatedBar({
+  pct,
+  color,
+  trackColor,
+  height = 6,
+  radius = 3,
+}: {
+  pct: number;
+  color: string;
+  trackColor: string;
+  height?: number;
+  radius?: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const [anim] = useState(() => new Animated.Value(0));
+  const [width, setWidth] = useState(0);
+
+  useEffect(() => {
+    Animated.timing(anim, {
+      toValue: clamped / 100,
+      duration: 520,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [clamped, anim]);
+
+  const tx = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-width / 2, 0],
+  });
+
+  return (
+    <View
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      style={{ height, borderRadius: radius, backgroundColor: trackColor, overflow: "hidden" }}
+    >
+      {width > 0 ? (
+        <Animated.View
+          style={{
+            width,
+            height,
+            borderRadius: radius,
+            backgroundColor: color,
+            transform: [{ translateX: tx }, { scaleX: anim }],
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+export function PressScale({
+  children,
+  onPress,
+  disabled = false,
+  scaleTo = 0.96,
+  style,
+  accessibilityRole,
+  accessibilityLabel,
+}: {
+  children: React.ReactNode;
+  onPress?: () => void;
+  disabled?: boolean;
+  scaleTo?: number;
+  style?: StyleProp<ViewStyle>;
+  accessibilityRole?: "button" | "tab" | "link";
+  accessibilityLabel?: string;
+}) {
+  const [scale] = useState(() => new Animated.Value(1));
+
+  const animateTo = (toValue: number) => {
+    Animated.spring(scale, {
+      toValue,
+      damping: 18,
+      stiffness: 320,
+      mass: 0.6,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  return (
+    <Pressable
+      disabled={disabled}
+      onPress={onPress}
+      onPressIn={() => animateTo(scaleTo)}
+      onPressOut={() => animateTo(1)}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      style={{ opacity: disabled ? 0.5 : 1 }}
+    >
+      <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
+    </Pressable>
+  );
+}
+
 // ─── Tonal Containers ─────────────────────────────────────────────────────────
 
 export function TonalCard({
@@ -117,8 +395,51 @@ export function SegmentedTabs<T extends string>({
   compact?: boolean;
 }) {
   const { colors } = useTheme();
+  const activeIdx = Math.max(0, tabs.findIndex((t) => t.id === value));
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [slide] = useState(() => new Animated.Value(activeIdx));
+
+  useEffect(() => {
+    Animated.spring(slide, {
+      toValue: activeIdx,
+      damping: 22,
+      stiffness: 280,
+      mass: 0.7,
+      useNativeDriver: true,
+    }).start();
+  }, [activeIdx, slide]);
+
+  const gap = 4;
+  const pad = 4;
+  const tabCount = Math.max(1, tabs.length);
+  const innerW = Math.max(0, trackWidth - pad * 2);
+  const pillW = Math.max(0, (innerW - gap * (tabCount - 1)) / tabCount);
+  const tx =
+    tabs.length > 1
+      ? slide.interpolate({
+          inputRange: tabs.map((_, i) => i),
+          outputRange: tabs.map((_, i) => i * (pillW + gap)),
+        })
+      : 0;
+
   return (
-    <View style={[styles.segTrack, { backgroundColor: colors.bgSurface }]}>
+    <View
+      onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+      style={[styles.segTrack, { backgroundColor: colors.bgSurface }]}
+    >
+      {pillW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.segIndicator,
+            {
+              width: pillW,
+              backgroundColor: colors.bgElevated,
+              transform: [{ translateX: tx }],
+            },
+          ]}
+        />
+      ) : null}
       {tabs.map((tab) => {
         const active = tab.id === value;
         return (
@@ -130,7 +451,6 @@ export function SegmentedTabs<T extends string>({
             style={[
               styles.segItem,
               compact ? styles.segItemCompact : null,
-              active ? { backgroundColor: colors.bgElevated } : null,
             ]}
           >
             <Text
@@ -146,6 +466,131 @@ export function SegmentedTabs<T extends string>({
           </Pressable>
         );
       })}
+    </View>
+  );
+}
+
+// ─── Swipeable Tab Pager ──────────────────────────────────────────────────────
+
+export function SwipeTabPager<T extends string>({
+  tabs,
+  value,
+  onChange,
+  renderTab,
+  horizontalPadding = 20,
+}: {
+  tabs: ReadonlyArray<T>;
+  value: T;
+  onChange: (next: T) => void;
+  renderTab: (id: T) => React.ReactNode;
+  horizontalPadding?: number;
+}) {
+  const scrollRef = useRef<ScrollView>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [visited, setVisited] = useState<T[]>(() => [value]);
+  const [prevValue, setPrevValue] = useState(value);
+  const prevWidthRef = useRef(0);
+  const lastOffsetIdxRef = useRef(Math.max(0, tabs.indexOf(value)));
+  const programmaticRef = useRef(false);
+  const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  if (value !== prevValue) {
+    setPrevValue(value);
+    if (!visited.includes(value)) {
+      setVisited((prev) => (prev.includes(value) ? prev : [...prev, value]));
+    }
+  }
+
+  const activeIdx = Math.max(0, tabs.indexOf(value));
+
+  const markVisited = useCallback((id: T) => {
+    setVisited((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (size.width <= 0) return;
+    const widthChanged = prevWidthRef.current !== size.width;
+    prevWidthRef.current = size.width;
+
+    if (widthChanged) {
+      lastOffsetIdxRef.current = activeIdx;
+      scrollRef.current?.scrollTo({ x: activeIdx * size.width, animated: false });
+      return;
+    }
+
+    if (lastOffsetIdxRef.current === activeIdx) return;
+    lastOffsetIdxRef.current = activeIdx;
+    programmaticRef.current = true;
+    if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+    programmaticTimerRef.current = setTimeout(() => {
+      programmaticRef.current = false;
+    }, 450);
+    scrollRef.current?.scrollTo({ x: activeIdx * size.width, animated: true });
+  }, [activeIdx, size.width]);
+
+  const commitOffset = useCallback(
+    (offsetX: number) => {
+      if (size.width <= 0) return;
+      const idx = Math.max(0, Math.min(tabs.length - 1, Math.round(offsetX / size.width)));
+      lastOffsetIdxRef.current = idx;
+      programmaticRef.current = false;
+      const next = tabs[idx];
+      if (next && next !== value) onChange(next);
+    },
+    [onChange, size.width, tabs, value],
+  );
+
+  return (
+    <View
+      style={{ flex: 1, marginHorizontal: -horizontalPadding }}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }}
+    >
+      {size.width <= 0 ? (
+        <View style={{ flex: 1, paddingHorizontal: horizontalPadding }}>{renderTab(value)}</View>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          pagingEnabled
+          directionalLockEnabled
+          showsHorizontalScrollIndicator={false}
+          bounces={false}
+          overScrollMode="never"
+          keyboardDismissMode="on-drag"
+          scrollEventThrottle={16}
+          onScrollBeginDrag={() => {
+            programmaticRef.current = false;
+          }}
+          onScroll={(e) => {
+            if (programmaticRef.current || size.width <= 0) return;
+            const ratio = e.nativeEvent.contentOffset.x / size.width;
+            const lo = Math.max(0, Math.floor(ratio));
+            const hi = Math.min(tabs.length - 1, Math.ceil(ratio));
+            if (lo !== activeIdx) markVisited(tabs[lo]);
+            if (hi !== activeIdx) markVisited(tabs[hi]);
+          }}
+          onMomentumScrollEnd={(e) => commitOffset(e.nativeEvent.contentOffset.x)}
+          style={{ flex: 1 }}
+        >
+          {tabs.map((id) => (
+            <View
+              key={id}
+              style={{ width: size.width, height: size.height, paddingHorizontal: horizontalPadding }}
+            >
+              {visited.includes(id) || id === value ? renderTab(id) : null}
+            </View>
+          ))}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -351,7 +796,13 @@ export function NorthSwitch({
   const [anim] = useState(() => new Animated.Value(value ? 1 : 0));
 
   useEffect(() => {
-    Animated.timing(anim, { toValue: value ? 1 : 0, duration: 180, useNativeDriver: false }).start();
+    Animated.spring(anim, {
+      toValue: value ? 1 : 0,
+      damping: 20,
+      stiffness: 280,
+      mass: 0.7,
+      useNativeDriver: false,
+    }).start();
   }, [value, anim]);
 
   const tx = anim.interpolate({ inputRange: [0, 1], outputRange: [2, 22] });
@@ -393,19 +844,27 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<{ message: string; tone: "default" | "success" | "error" } | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [opacity] = useState(() => new Animated.Value(0));
+  const [translateY] = useState(() => new Animated.Value(-16));
 
   const showToast = useCallback(
     (message: string, tone: "default" | "success" | "error" = "default") => {
       if (timerRef.current) clearTimeout(timerRef.current);
       setToast({ message, tone });
-      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+      translateY.setValue(-16);
+      Animated.parallel([
+        Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+        Animated.spring(translateY, { toValue: 0, damping: 20, stiffness: 280, useNativeDriver: true }),
+      ]).start();
       timerRef.current = setTimeout(() => {
-        Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => {
+        Animated.parallel([
+          Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }),
+          Animated.timing(translateY, { toValue: -10, duration: 200, useNativeDriver: true }),
+        ]).start(() => {
           setToast(null);
         });
       }, 2200);
     },
-    [opacity],
+    [opacity, translateY],
   );
 
   useEffect(() => {
@@ -428,6 +887,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               top: Math.max(insets.top + 8, 16),
               backgroundColor: colors.textPrimary,
               opacity,
+              transform: [{ translateY }],
             },
           ]}
         >
@@ -588,6 +1048,14 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     padding: 4,
     gap: 4,
+    position: "relative",
+  },
+  segIndicator: {
+    position: "absolute",
+    top: 4,
+    bottom: 4,
+    left: 4,
+    borderRadius: 999,
   },
   segItem: {
     flex: 1,

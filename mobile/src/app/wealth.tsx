@@ -4,13 +4,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
-import { SegmentedTabs } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, SegmentedTabs, SwipeTabPager } from "../components/ui/NorthPrimitives";
 import { NetWorthTab } from "../components/wealth/NetWorthTab";
 import { CycleTab } from "../components/wealth/CycleTab";
 import { StocksTab } from "../components/wealth/StocksTab";
 import { IposTab } from "../components/wealth/IposTab";
 
 type WealthSub = "networth" | "cycle" | "stocks" | "ipos";
+const WEALTH_TABS: ReadonlyArray<WealthSub> = ["networth", "cycle", "stocks", "ipos"];
 
 export default function WealthScreen() {
   const router = useRouter();
@@ -38,6 +39,7 @@ export default function WealthScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Wealth"
         rightAction={
@@ -69,17 +71,22 @@ export default function WealthScreen() {
             { id: "ipos", label: "IPOs" },
           ]}
         />
-        <View style={styles.body}>
-          {sub === "networth" ? (
-            <NetWorthTab />
-          ) : sub === "cycle" ? (
-            <CycleTab />
-          ) : sub === "stocks" ? (
-            <StocksTab />
-          ) : (
-            <IposTab />
-          )}
-        </View>
+        <SwipeTabPager
+          tabs={WEALTH_TABS}
+          value={sub}
+          onChange={setSub}
+          renderTab={(id) =>
+            id === "networth" ? (
+              <NetWorthTab />
+            ) : id === "cycle" ? (
+              <CycleTab />
+            ) : id === "stocks" ? (
+              <StocksTab />
+            ) : (
+              <IposTab />
+            )
+          }
+        />
       </View>
     </SafeAreaView>
   );
@@ -88,5 +95,4 @@ export default function WealthScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, paddingHorizontal: 20, gap: 16 },
-  body: { flex: 1 },
 });

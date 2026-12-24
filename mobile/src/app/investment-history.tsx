@@ -12,7 +12,7 @@ import { apiUrl } from "../lib/apiBaseUrl";
 import { formatCurrencyAmount, useCurrency } from "../providers/CurrencyProvider";
 import { useTheme } from "../providers/ThemeProvider";
 import { NorthHeader } from "../components/NorthHeader";
-import { EmptyStateCard, TonalCard, formatCompactINR } from "../components/ui/NorthPrimitives";
+import { EmptyStateCard, GeminiAmbientGlow, TonalCard, formatCompactINR } from "../components/ui/NorthPrimitives";
 import { HistoryListSkeleton } from "../components/ui/NorthSkeletons";
 
 type HistoryItem = {
@@ -62,7 +62,8 @@ export default function InvestmentHistoryScreen() {
   const totalInvested = history.reduce((sum, item) => sum + Number(item.totalInvested || 0), 0);
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader title="Cycle History" showBack onBack={() => router.back()} showAsk={false} />
       {loading ? (
         <HistoryListSkeleton />

@@ -8,7 +8,7 @@ import * as Sharing from "expo-sharing";
 import { apiUrl } from "../lib/apiBaseUrl";
 import { useTheme } from "../providers/ThemeProvider";
 import { NorthHeader } from "../components/NorthHeader";
-import { TonalCard, useToast } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, TonalCard, useToast } from "../components/ui/NorthPrimitives";
 
 export default function ExportSettingsScreen() {
   const router = useRouter();
@@ -52,7 +52,8 @@ export default function ExportSettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader title="Export Context" showBack onBack={() => router.back()} showAsk={false} />
       <ScrollView contentContainerStyle={styles.content}>
         <TonalCard style={styles.card}>

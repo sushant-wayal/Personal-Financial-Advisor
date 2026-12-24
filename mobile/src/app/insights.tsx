@@ -13,7 +13,7 @@ import { apiUrl } from "../lib/apiBaseUrl";
 import { fetchCachedValue } from "../lib/clientCache";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
-import { EmptyStateCard, SparkIcon, TonalCard, useToast } from "../components/ui/NorthPrimitives";
+import { EmptyStateCard, GeminiAmbientGlow, MotionReveal, SparkIcon, TonalCard, useToast } from "../components/ui/NorthPrimitives";
 import { CardLinesSkeleton, InsightsSkeleton } from "../components/ui/NorthSkeletons";
 
 type Insight = {
@@ -191,7 +191,8 @@ export default function InsightsScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Insights"
         showBack
@@ -238,6 +239,7 @@ export default function InsightsScreen() {
           ) : null}
 
           {items.length > 0 ? (
+            <MotionReveal delay={0}>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -264,10 +266,13 @@ export default function InsightsScreen() {
                 </TonalCard>
               ))}
             </ScrollView>
+            </MotionReveal>
           ) : null}
 
           {aiSummary ? (
-            <TonalCard style={styles.summaryCard}>
+            <MotionReveal delay={70}>
+            <TonalCard style={[styles.summaryCard, { overflow: "hidden" }]}>
+              <GeminiAmbientGlow pulse={generating} style={{ height: 150 }} />
               <View style={styles.summaryHead}>
                 <SparkIcon size={16} />
                 <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>AI Summary</Text>
@@ -334,6 +339,7 @@ export default function InsightsScreen() {
                 })}
               </View>
             </TonalCard>
+            </MotionReveal>
           ) : null}
 
           {items.length === 0 && !aiSummary ? (

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -18,6 +19,7 @@ import { useAlert } from "../../providers/AlertProvider";
 import {
   BottomSheet,
   EmptyStateCard,
+  MotionReveal,
   SegmentedTabs,
   TonalCard,
   TonalSub,
@@ -125,6 +127,22 @@ export function StocksTab() {
   const { showError, showSuccess } = useAlert();
 
   const [sub, setSub] = useState<"recs" | "risk">("recs");
+  const stocksPan = useMemo(
+    () =>
+      PanResponder.create({
+        // Capture only non-edge horizontal drags so vertical scrolling and parent Wealth paging stay natural.
+        onMoveShouldSetPanResponderCapture: (_, g) => {
+          if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
+          return (sub === "recs" && g.dx < 0) || (sub === "risk" && g.dx > 0);
+        },
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderRelease: (_, g) => {
+          if (sub === "recs" && g.dx < -45) setSub("risk");
+          else if (sub === "risk" && g.dx > 45) setSub("recs");
+        },
+      }),
+    [sub],
+  );
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -321,7 +339,9 @@ export function StocksTab() {
           </View>
         </View>
 
-        {sub === "recs" ? (
+        <View {...stocksPan.panHandlers} style={{ flex: 1 }}>
+          <MotionReveal key={sub} offsetY={6}>
+            {sub === "recs" ? (
           recs.length === 0 ? (
             <EmptyStateCard
               icon="activity"
@@ -514,6 +534,8 @@ export function StocksTab() {
             ) : null}
           </TonalCard>
         )}
+          </MotionReveal>
+        </View>
       </ScrollView>
 
       {/* Confirm BUY / SELL Sheet — Full editable execution price, qty & charges */}

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Animated,
+  Easing,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -7,10 +9,10 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from "react-native-svg";
+import Svg, { Circle, Line, Path } from "react-native-svg";
 import { apiUrl } from "../lib/apiBaseUrl";
 import { fetchCachedValue } from "../lib/clientCache";
 import { fetchClientLast90Stats } from "../lib/cycleStats";
@@ -19,6 +21,8 @@ import { useUserProfile } from "../providers/UserProfileProvider";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
 import {
+  GeminiAmbientGlow,
+  MotionReveal,
   SegmentedTabs,
   SparkIcon,
   TonalCard,
@@ -194,6 +198,30 @@ function CashflowChart({
   selectedIndex: number;
 }) {
   const { colors } = useTheme();
+  const [chartWidth, setChartWidth] = useState(0);
+  const [reveal] = useState(() => new Animated.Value(0));
+  const seriesKey = useMemo(
+    () => data.map((m) => `${m.month}:${m.income}:${m.expense}`).join("|"),
+    [data],
+  );
+
+  useEffect(() => {
+    reveal.setValue(0);
+    const anim = Animated.timing(reveal, {
+      toValue: 1,
+      duration: 720,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [seriesKey, reveal]);
+
+  const curtainTx = reveal.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, Math.max(1, chartWidth)],
+  });
+
   const w = 320;
   const h = 112;
   const padX = 14;
@@ -234,45 +262,56 @@ function CashflowChart({
   const [, syExp] = ptsExp[safeIdx] ?? [0, 0];
 
   return (
-    <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height={114}>
-      <Defs>
-        <LinearGradient id="northIncFill" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0%" stopColor={colors.accent} stopOpacity="0.24" />
-          <Stop offset="100%" stopColor={colors.accent} stopOpacity="0" />
-        </LinearGradient>
-      </Defs>
-      {ptsInc.length > 0 ? (
-        <Line
-          x1={sx}
-          y1={6}
-          x2={sx}
-          y2={h - 4}
-          stroke={colors.dividerStrong}
-          strokeWidth={1}
-          strokeDasharray="2,3"
+    <View
+      onLayout={(e) => setChartWidth(e.nativeEvent.layout.width)}
+      style={{ overflow: "hidden", position: "relative" }}
+    >
+      <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height={114}>
+        {ptsInc.length > 0 ? (
+          <Line
+            x1={sx}
+            y1={6}
+            x2={sx}
+            y2={h - 4}
+            stroke={colors.dividerStrong}
+            strokeWidth={1}
+            strokeDasharray="2,3"
+          />
+        ) : null}
+        {areaPath ? <Path d={areaPath} fill={colors.accentSoft} /> : null}
+        {incPath ? (
+          <Path d={incPath} fill="none" stroke={colors.accent} strokeWidth={2.2} strokeLinecap="round" />
+        ) : null}
+        {expPath ? (
+          <Path
+            d={expPath}
+            fill="none"
+            stroke={colors.textMuted}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeDasharray="3,3"
+          />
+        ) : null}
+        {ptsInc[safeIdx] ? (
+          <>
+            <Circle cx={sx} cy={syInc} r={4.5} fill={colors.accent} stroke={colors.bgSurface} strokeWidth={2} />
+            <Circle cx={sx} cy={syExp} r={3.5} fill={colors.textPrimary} stroke={colors.bgSurface} strokeWidth={1.5} />
+          </>
+        ) : null}
+      </Svg>
+      {chartWidth > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: colors.bgSurface,
+              transform: [{ translateX: curtainTx }],
+            },
+          ]}
         />
       ) : null}
-      {areaPath ? <Path d={areaPath} fill="url(#northIncFill)" /> : null}
-      {incPath ? (
-        <Path d={incPath} fill="none" stroke={colors.accent} strokeWidth={2} strokeLinecap="round" />
-      ) : null}
-      {expPath ? (
-        <Path
-          d={expPath}
-          fill="none"
-          stroke={colors.textMuted}
-          strokeWidth={1.6}
-          strokeLinecap="round"
-          strokeDasharray="3,3"
-        />
-      ) : null}
-      {ptsInc[safeIdx] ? (
-        <>
-          <Circle cx={sx} cy={syInc} r={4.5} fill={colors.accent} stroke={colors.bgSurface} strokeWidth={2} />
-          <Circle cx={sx} cy={syExp} r={3.5} fill={colors.textPrimary} stroke={colors.bgSurface} strokeWidth={1.5} />
-        </>
-      ) : null}
-    </Svg>
+    </View>
   );
 }
 
@@ -361,7 +400,6 @@ function CategoryDonut({ categories }: { categories: CategoryPoint[] }) {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { currencyCode } = useCurrency();
   const { ownerName, setOwnerName } = useUserProfile();
@@ -517,6 +555,7 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="North"
         subtitle={monthLabel}
@@ -537,7 +576,7 @@ export default function HomeScreen() {
           style={styles.scroll}
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: 116 + Math.max(insets.bottom, 16) },
+            { paddingBottom: 116 },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -558,7 +597,7 @@ export default function HomeScreen() {
           ) : null}
 
           {/* Hero Liquid Cash */}
-          <View style={styles.hero}>
+          <MotionReveal delay={0} style={styles.hero}>
             <View style={styles.heroTop}>
               <Text style={[styles.labelMuted, { color: colors.textMuted }]}>Liquid cash</Text>
               {cycleLoading && !activeCycle ? (
@@ -625,9 +664,10 @@ export default function HomeScreen() {
                 ) : null}
               </View>
             )}
-          </View>
+          </MotionReveal>
 
           {/* 3-Column Metrics */}
+          <MotionReveal delay={55}>
           <TonalCard style={styles.metricsCard}>
             <View style={styles.metricCol}>
               <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Savings</Text>
@@ -648,6 +688,7 @@ export default function HomeScreen() {
               </Text>
             </View>
           </TonalCard>
+          </MotionReveal>
 
           {/* Contextual Action Pills */}
           {quickSignals.cyclePending || quickSignals.pendingBuys > 0 || quickSignals.openIpos > 0 ? (
@@ -694,6 +735,7 @@ export default function HomeScreen() {
           ) : null}
 
           {/* Analytics Module */}
+          <MotionReveal delay={110}>
           <TonalCard style={styles.sectionCard}>
             <View style={styles.sectionHead}>
               <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Analytics</Text>
@@ -710,6 +752,7 @@ export default function HomeScreen() {
               </View>
             </View>
 
+            <MotionReveal key={analyticsTab} offsetY={6}>
             {analyticsTab === "cashflow" ? (
               cashflowSeries.length > 0 ? (
                 <View style={{ gap: 10 }}>
@@ -937,9 +980,12 @@ export default function HomeScreen() {
                 </View>
               </View>
             )}
+            </MotionReveal>
           </TonalCard>
+          </MotionReveal>
 
           {/* Insights Preview */}
+          <MotionReveal delay={165}>
           <TonalCard style={styles.sectionCard}>
             <View style={styles.sectionHead}>
               <View style={styles.rowCenter}>
@@ -958,6 +1004,7 @@ export default function HomeScreen() {
                 : "Tap All to generate personalized insights from your recent transactions."}
             </Text>
           </TonalCard>
+          </MotionReveal>
         </ScrollView>
       )}
     </SafeAreaView>

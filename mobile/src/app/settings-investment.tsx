@@ -16,7 +16,7 @@ import { clearClientCache } from "../lib/clientCache";
 import { useTheme } from "../providers/ThemeProvider";
 import { useAlert } from "../providers/AlertProvider";
 import { NorthHeader } from "../components/NorthHeader";
-import { TonalCard, TonalSub, useToast } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, TonalCard, TonalSub, useToast } from "../components/ui/NorthPrimitives";
 import { SettingsSkeleton } from "../components/ui/NorthSkeletons";
 
 type Profile = {
@@ -170,7 +170,8 @@ export default function InvestmentSettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader title="Investment Strategy" showBack onBack={() => router.back()} showAsk={false} />
       {loading ? (
         <SettingsSkeleton />

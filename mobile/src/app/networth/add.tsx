@@ -6,7 +6,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { NETWORTH_CONFIG } from "../../lib/networthConfig";
 import { useTheme } from "../../providers/ThemeProvider";
 import { NorthHeader } from "../../components/NorthHeader";
-import { TonalCard } from "../../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, TonalCard } from "../../components/ui/NorthPrimitives";
 
 function iconForType(type: string): React.ComponentProps<typeof Feather>["name"] {
   const map: Record<string, React.ComponentProps<typeof Feather>["name"]> = {
@@ -71,7 +71,8 @@ export default function AddNetWorthScreen() {
   );
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title={filter === "asset" ? "Add Asset" : filter === "liability" ? "Add Liability" : "Add Account"}
         showBack

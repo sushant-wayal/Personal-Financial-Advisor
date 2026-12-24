@@ -1,9 +1,10 @@
 import { Stack } from "expo-router";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import * as NavigationBar from "expo-navigation-bar";
 import { useCallback, useEffect, useState } from "react";
 import * as Font from "expo-font";
-import { AppState, View } from "react-native";
+import { AppState, Platform, View } from "react-native";
 import MaterialSymbolsOutlined from "../../assets/fonts/MaterialSymbolsOutlined.ttf";
 import HankenGrotesk from "../../assets/fonts/HankenGrotesk[wght].ttf";
 import InterFont from "../../assets/fonts/Inter[opsz,wght].ttf";
@@ -53,18 +54,31 @@ async function fetchProfile(force = false) {
 
 function AppShell() {
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
+
+  useEffect(() => {
+    if (Platform.OS === "android") {
+      void NavigationBar.setButtonStyleAsync(isDark ? "light" : "dark").catch(() => {});
+    }
+  }, [isDark]);
+
   return (
     <>
       <StatusBar style={isDark ? "light" : "dark"} />
       <View style={{ flex: 1, backgroundColor: colors.bgCanvas }}>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            contentStyle: { backgroundColor: colors.bgCanvas },
-            animation: "fade",
-          }}
-        />
-        <FloatingBottomNav />
+        <View style={{ flex: 1 }}>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.bgCanvas },
+              animation: "fade",
+            }}
+          />
+          <FloatingBottomNav />
+        </View>
+        {insets.bottom > 0 ? (
+          <View style={{ height: insets.bottom, backgroundColor: colors.bgCanvas, zIndex: 100 }} />
+        ) : null}
         <AdvisorOverlay />
       </View>
     </>
@@ -129,7 +143,9 @@ export default function RootLayout() {
     return (
       <SafeAreaProvider>
         <ThemeProvider>
-          <AppBootstrapSkeleton />
+          <SafeAreaView edges={["bottom"]} style={{ flex: 1, backgroundColor: "#131314" }}>
+            <AppBootstrapSkeleton />
+          </SafeAreaView>
         </ThemeProvider>
       </SafeAreaProvider>
     );

@@ -6,13 +6,14 @@ import { apiUrl } from "../lib/apiBaseUrl";
 import { fetchCachedValue } from "../lib/clientCache";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
-import { SegmentedTabs } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, SegmentedTabs, SwipeTabPager } from "../components/ui/NorthPrimitives";
 import { SafetyTab } from "../components/plan/SafetyTab";
 import { GoalsTab, type GoalConflict } from "../components/plan/GoalsTab";
 import { SimulatorTab } from "../components/plan/SimulatorTab";
 import type { EmergencyFundData, Goal } from "../types/goal";
 
 type PlanSub = "ef" | "goals" | "simulator";
+const PLAN_TABS: ReadonlyArray<PlanSub> = ["ef", "goals", "simulator"];
 
 type Overview = {
   goals: Goal[];
@@ -87,6 +88,7 @@ export default function PlanScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Plan"
         rightAction={
@@ -110,32 +112,37 @@ export default function PlanScreen() {
             { id: "simulator", label: "What-If" },
           ]}
         />
-        <View style={styles.body}>
-          {sub === "ef" ? (
-            <SafetyTab
-              ef={overview?.emergencyFund}
-              loading={loading}
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              onUpdated={() => void load(true)}
-            />
-          ) : sub === "goals" ? (
-            <GoalsTab
-              goals={overview?.goals ?? []}
-              completedGoals={overview?.completedGoals ?? []}
-              conflicts={overview?.conflicts ?? []}
-              monthlyCapacityLabel={overview?.monthlyCapacityLabel}
-              totalRecommendedLabel={overview?.totalRecommendedMonthlyContributionLabel}
-              addTrigger={addGoalTrigger}
-              loading={loading}
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              onUpdated={() => void load(true)}
-            />
-          ) : (
-            <SimulatorTab />
-          )}
-        </View>
+        <SwipeTabPager
+          tabs={PLAN_TABS}
+          value={sub}
+          onChange={setSub}
+          renderTab={(id) =>
+            id === "ef" ? (
+              <SafetyTab
+                ef={overview?.emergencyFund}
+                loading={loading}
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                onUpdated={() => void load(true)}
+              />
+            ) : id === "goals" ? (
+              <GoalsTab
+                goals={overview?.goals ?? []}
+                completedGoals={overview?.completedGoals ?? []}
+                conflicts={overview?.conflicts ?? []}
+                monthlyCapacityLabel={overview?.monthlyCapacityLabel}
+                totalRecommendedLabel={overview?.totalRecommendedMonthlyContributionLabel}
+                addTrigger={addGoalTrigger}
+                loading={loading}
+                refreshing={refreshing}
+                onRefresh={handleRefresh}
+                onUpdated={() => void load(true)}
+              />
+            ) : (
+              <SimulatorTab />
+            )
+          }
+        />
       </View>
     </SafeAreaView>
   );
@@ -144,5 +151,4 @@ export default function PlanScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, paddingHorizontal: 20, gap: 16 },
-  body: { flex: 1 },
 });

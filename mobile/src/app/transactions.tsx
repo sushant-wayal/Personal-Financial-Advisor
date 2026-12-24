@@ -4,12 +4,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams } from "expo-router";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
-import { SegmentedTabs } from "../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, SegmentedTabs, SwipeTabPager } from "../components/ui/NorthPrimitives";
 import { LedgerTab, type InitialLedgerFilters } from "../components/money/LedgerTab";
 import { BudgetsTab } from "../components/money/BudgetsTab";
 import { RecurringTab } from "../components/money/RecurringTab";
 
 type MoneySub = "ledger" | "budgets" | "recurring";
+const MONEY_TABS: ReadonlyArray<MoneySub> = ["ledger", "budgets", "recurring"];
 
 export default function MoneyScreen() {
   const { colors } = useTheme();
@@ -70,6 +71,7 @@ export default function MoneyScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Money"
         rightAction={
@@ -97,25 +99,30 @@ export default function MoneyScreen() {
             { id: "recurring", label: "Recurring" },
           ]}
         />
-        <View style={styles.body}>
-          {sub === "ledger" ? (
-            <LedgerTab addTrigger={addTxTrigger} initialFilters={ledgerFilters} />
-          ) : sub === "budgets" ? (
-            <BudgetsTab
-              addTrigger={addBudgetTrigger}
-              onJumpToTransactions={(categoryName) => {
-                setLedgerFilters({
-                  category: categoryName,
-                  dateRange: "this_month",
-                  goalId: "",
-                });
-                setSub("ledger");
-              }}
-            />
-          ) : (
-            <RecurringTab addTrigger={addSubTrigger} />
-          )}
-        </View>
+        <SwipeTabPager
+          tabs={MONEY_TABS}
+          value={sub}
+          onChange={setSub}
+          renderTab={(id) =>
+            id === "ledger" ? (
+              <LedgerTab addTrigger={addTxTrigger} initialFilters={ledgerFilters} />
+            ) : id === "budgets" ? (
+              <BudgetsTab
+                addTrigger={addBudgetTrigger}
+                onJumpToTransactions={(categoryName) => {
+                  setLedgerFilters({
+                    category: categoryName,
+                    dateRange: "this_month",
+                    goalId: "",
+                  });
+                  setSub("ledger");
+                }}
+              />
+            ) : (
+              <RecurringTab addTrigger={addSubTrigger} />
+            )
+          }
+        />
       </View>
     </SafeAreaView>
   );
@@ -124,5 +131,4 @@ export default function MoneyScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { flex: 1, paddingHorizontal: 20, gap: 16 },
-  body: { flex: 1 },
 });

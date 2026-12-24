@@ -29,6 +29,7 @@ import { NorthHeader } from "../components/NorthHeader";
 import { ConfirmModal } from "../components/ConfirmModal";
 import {
   BottomSheet,
+  GeminiAmbientGlow,
   NorthSwitch,
   TonalCard,
   TonalSub,
@@ -295,7 +296,8 @@ export default function SettingsScreen() {
   ];
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader title="Settings" showBack onBack={() => router.back()} showAsk={false} />
 
       {loading ? (

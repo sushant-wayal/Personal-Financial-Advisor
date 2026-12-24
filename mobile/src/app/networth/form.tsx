@@ -23,7 +23,7 @@ import { formatIndianAmountInput, parseIndianAmountInput } from "../../providers
 import { useTheme } from "../../providers/ThemeProvider";
 import { useAlert } from "../../providers/AlertProvider";
 import { NorthHeader } from "../../components/NorthHeader";
-import { NorthSwitch, TonalCard, useToast } from "../../components/ui/NorthPrimitives";
+import { GeminiAmbientGlow, NorthSwitch, TonalCard, useToast } from "../../components/ui/NorthPrimitives";
 
 export default function NetWorthFormScreen() {
   const router = useRouter();
@@ -71,7 +71,7 @@ export default function NetWorthFormScreen() {
 
   if (!config) {
     return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
         <NorthHeader title="Account" showBack onBack={() => router.back()} showAsk={false} />
         <View style={styles.emptyWrap}>
           <Text style={{ color: colors.neg, fontFamily: "Inter", fontSize: 13 }}>
@@ -262,7 +262,8 @@ export default function NetWorthFormScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top", "bottom"]}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
+      <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title={`${id ? "Edit" : "Add"} ${config.label}`}
         showBack
