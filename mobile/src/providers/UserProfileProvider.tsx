@@ -24,7 +24,16 @@ type UserProfileProviderProps = {
 };
 
 export function UserProfileProvider({ initialOwnerName, children }: UserProfileProviderProps) {
-    const [ownerName, setOwnerNameState] = useState(() => normalizeOwnerName(initialOwnerName));
+    const normalizedInitial = normalizeOwnerName(initialOwnerName);
+    const [ownerName, setOwnerNameState] = useState(normalizedInitial);
+    const [prevInitial, setPrevInitial] = useState(normalizedInitial);
+
+    if (normalizedInitial !== prevInitial) {
+        setPrevInitial(normalizedInitial);
+        if (normalizedInitial) {
+            setOwnerNameState(normalizedInitial);
+        }
+    }
 
     const value = useMemo(
         () => ({

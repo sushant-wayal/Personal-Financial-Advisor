@@ -506,7 +506,8 @@ export default function HomeScreen() {
     [],
   );
 
-  const avatarInitial = (data?.profile?.ownerName || ownerName || "N").trim().charAt(0).toUpperCase() || "N";
+  const resolvedOwner = (data?.profile?.ownerName || ownerName).trim();
+  const avatarInitial = resolvedOwner ? resolvedOwner.charAt(0).toUpperCase() : "";
 
   const balance = data?.balance?.balance;
   const splitBalance = typeof balance === "number" ? formatSplitAmount(balance, currencyCode) : null;
@@ -560,12 +561,22 @@ export default function HomeScreen() {
         title="North"
         subtitle={monthLabel}
         rightAction={
-          <HeaderCircleButton
-            label="Settings"
-            onPress={() => router.push("/settings")}
-          >
-            <Text style={[styles.avatarText, { color: colors.textPrimary }]}>{avatarInitial}</Text>
-          </HeaderCircleButton>
+          !avatarInitial && loading ? (
+            <SkeletonBar width={36} height={36} radius={18} />
+          ) : avatarInitial ? (
+            <HeaderCircleButton
+              label="Settings"
+              onPress={() => router.push("/settings")}
+            >
+              <Text style={[styles.avatarText, { color: colors.textPrimary }]}>{avatarInitial}</Text>
+            </HeaderCircleButton>
+          ) : (
+            <HeaderCircleButton
+              icon="user"
+              label="Settings"
+              onPress={() => router.push("/settings")}
+            />
+          )
         }
       />
 
