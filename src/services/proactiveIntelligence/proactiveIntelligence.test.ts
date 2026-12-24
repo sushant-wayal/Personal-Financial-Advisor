@@ -107,7 +107,7 @@ describe("Proactive Intelligence Orchestrator", () => {
       suggestion: {
         createdAt: new Date(),
         totalInvestable: 24000,
-        totalStockInvestable: 16000,
+        stockCycle: { totalInvestable: 16000 },
       },
     } as any);
 
@@ -153,7 +153,7 @@ describe("Proactive Intelligence Orchestrator", () => {
         id: "sug_old",
         createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
         totalInvestable: 24000,
-        totalStockInvestable: 16000,
+        stockCycle: { totalInvestable: 16000 },
       },
     } as any);
 
@@ -200,7 +200,7 @@ describe("Proactive Intelligence Orchestrator", () => {
         phase: "EF_BUILDING",
         createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000), // >24h old (e.g. Friday evening)
         totalInvestable: 15000,
-        totalStockInvestable: 3000,
+        stockCycle: { totalInvestable: 3000 },
       },
     } as any);
 
@@ -208,11 +208,12 @@ describe("Proactive Intelligence Orchestrator", () => {
 
     expect(report.hasStockAction).toBe(true);
     expect(report.hasMonthlyMfAction).toBe(true);
+    expect(report.monthlyStockCredit).toBe(3000);
     expect(report.notificationTitle).not.toContain("0 Swing Setup");
     expect(report.notificationTitle).toContain("Sell");
     expect(notifierService.dispatchDirectNotification).toHaveBeenCalledTimes(1);
     expect(notifierService.notifyMonthlySuggestionIfNew).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "sug_weekend" }),
+      expect.objectContaining({ id: "sug_weekend", totalStockInvestable: 3000 }),
     );
     expect(notifierService.setMemoryValue).toHaveBeenCalledWith(
       "last_notified_stock_signature",

@@ -74,7 +74,7 @@ export async function runDailyProactiveIntelligence(options?: {
   // (avoids dropping suggestions created >24h ago over weekends or before a push token existed).
   const suggestionRecord = monthlySuggestionResult?.suggestion;
   const mfAmount = suggestionRecord?.totalInvestable ?? 0;
-  const stockCredit = suggestionRecord?.totalStockInvestable ?? 0;
+  const stockCredit = suggestionRecord?.stockCycle?.totalInvestable ?? 0;
   const suggestionIsActionable = mfAmount > 0 || (suggestionRecord?.phase !== "CRISIS" && stockCredit > 0);
   const lastNotifiedSuggestionId = suggestionRecord?.id
     ? await getMemoryValue(LAST_SUGGESTION_ID_KEY)
@@ -159,7 +159,12 @@ export async function runDailyProactiveIntelligence(options?: {
 
   // Do not suppress a newly generated Monthly MF plan just because Stock/IPO also fired today.
   if ((hasStockAction || hasIpoAction) && hasMonthlyMfAction && suggestionRecord) {
-    const monthlyDispatched = await notifyMonthlySuggestionIfNew(suggestionRecord);
+    const monthlyDispatched = await notifyMonthlySuggestionIfNew({
+      id: suggestionRecord.id,
+      phase: suggestionRecord.phase,
+      totalInvestable: suggestionRecord.totalInvestable,
+      totalStockInvestable: stockCredit,
+    });
     if (monthlyDispatched) notificationDispatched = true;
   }
 
@@ -178,7 +183,7 @@ export async function runDailyProactiveIntelligence(options?: {
     bestIpoVerdict: bestIpo?.verdict ?? null,
     hasMonthlyMfAction,
     monthlyInvestableTotal: suggestionRecord?.totalInvestable ?? null,
-    monthlyStockCredit: suggestionRecord?.totalStockInvestable ?? null,
+    monthlyStockCredit: suggestionRecord ? stockCredit : null,
     notificationDispatched,
     notificationTitle: shouldNotify ? notificationTitle : undefined,
     notificationBody: shouldNotify ? notificationBody : undefined,

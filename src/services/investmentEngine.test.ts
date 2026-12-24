@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { computeSurplus, getOrGenerateInvestmentSuggestion, distributeWithMinimumThreshold, getMutualFundMinInvestments } from "./investmentEngine";
 import { prisma } from "../lib/prisma";
+import { notifyMonthlySuggestionIfNew } from "./proactiveIntelligence/notifier";
+
+vi.mock("./proactiveIntelligence/notifier", () => ({
+    notifyMonthlySuggestionIfNew: vi.fn().mockResolvedValue(true),
+}));
 
 vi.mock("../lib/prisma", () => ({
     prisma: {
@@ -170,6 +175,112 @@ describe("investmentEngine - surplus & suggestions", () => {
                 niftyNext50: { amount: 4900, pctOfEquity: 20, pctOfTotal: 14, minAmount: 500 },
                 midcap: { amount: 4900, pctOfEquity: 20, pctOfTotal: 14, minAmount: 100 },
             });
+        });
+
+        it("recalculates stock credit from CRISIS carryover to EF_BUILDING and triggers notification", async () => {
+            vi.mocked(prisma.financialProfile.findFirst).mockResolvedValue({
+                salaryCycleDays: 30,
+                autoSalaryCycle: false,
+                balance: 200000, // Below EF target (6 * 50k = 300k) => EF_BUILDING
+                emergencyFundMonths: 6,
+                monthlyExpenses: 50000,
+                efBuildingInvestableRate: 15,
+                efBuildingStockRate: 10,
+            } as any);
+
+            const activeCrisis = {
+                id: "sug-crisis",
+                status: "ACTIVE",
+                phase: "CRISIS",
+                cycleDays: 30,
+                rawSurplus: 0,
+                smoothedSurplus: 0,
+                investableRate: 0,
+                baseInvestable: 0,
+                totalInvestable: 0,
+                stockInvestableRate: 0,
+                baseStockInvestable: 0,
+                stockSpillover: 227,
+                totalStockInvestable: 227,
+                remainingStockBalance: 227,
+                suggestedEquity: 0,
+                suggestedDebt: 0,
+                suggestedGold: 0,
+                isManuallyEdited: false,
+                createdAt: new Date(),
+            };
+
+            vi.mocked(prisma.investmentSuggestion.findFirst).mockResolvedValue(activeCrisis as any);
+            vi.mocked(prisma.goal.findMany).mockResolvedValue([]);
+            vi.mocked(prisma.transaction.findMany).mockResolvedValueOnce([
+                { amount: 100000, transactionType: "SALARY", category: { name: "Salary" }, timestamp: new Date() },
+            ] as any);
+            (prisma.investmentSuggestion.update as any).mockResolvedValue(activeCrisis);
+
+            const result = await getOrGenerateInvestmentSuggestion();
+
+            // smoothedSurplus = round(0.7 * 100k) = 70k; 15% MF = 10,500; 10% stock base = 7,000 + 227 carryover = 7,227
+            expect(result.suggestion.phase).toBe("EF_BUILDING");
+            expect(result.suggestion.totalInvestable).toBe(10500);
+            expect(result.suggestion.stockCycle?.baseInvestable).toBe(7000);
+            expect(result.suggestion.stockCycle?.totalInvestable).toBe(7227);
+            expect(result.suggestion.stockCycle?.remainingStockBalance).toBe(7227);
+            expect(notifyMonthlySuggestionIfNew).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    id: "sug-crisis",
+                    phase: "EF_BUILDING",
+                    totalInvestable: 10500,
+                    totalStockInvestable: 7227,
+                }),
+            );
+        });
+
+        it("preserves stock capital already spent this cycle when recalculating stock credit", async () => {
+            vi.mocked(prisma.financialProfile.findFirst).mockResolvedValue({
+                salaryCycleDays: 30,
+                autoSalaryCycle: false,
+                balance: 200000,
+                emergencyFundMonths: 6,
+                monthlyExpenses: 50000,
+                efBuildingInvestableRate: 15,
+                efBuildingStockRate: 10,
+            } as any);
+
+            const activeSpent = {
+                id: "sug-spent",
+                status: "ACTIVE",
+                phase: "EF_BUILDING",
+                cycleDays: 30,
+                rawSurplus: 50000,
+                smoothedSurplus: 50000,
+                investableRate: 15,
+                baseInvestable: 7500,
+                totalInvestable: 7500,
+                stockInvestableRate: 10,
+                baseStockInvestable: 5000,
+                stockSpillover: 200,
+                totalStockInvestable: 5200,
+                remainingStockBalance: 3200, // 2000 already used
+                suggestedEquity: 0,
+                suggestedDebt: 0,
+                suggestedGold: 0,
+                isManuallyEdited: false,
+                createdAt: new Date(),
+            };
+
+            vi.mocked(prisma.investmentSuggestion.findFirst).mockResolvedValue(activeSpent as any);
+            vi.mocked(prisma.goal.findMany).mockResolvedValue([]);
+            vi.mocked(prisma.transaction.findMany).mockResolvedValueOnce([
+                { amount: 100000, transactionType: "SALARY", category: { name: "Salary" }, timestamp: new Date() },
+            ] as any);
+            (prisma.investmentSuggestion.update as any).mockResolvedValue(activeSpent);
+
+            const result = await getOrGenerateInvestmentSuggestion();
+
+            // smoothedSurplus = 70k; 10% base = 7,000 + 200 carryover = 7,200; minus 2,000 already used = 5,200
+            expect(result.suggestion.stockCycle?.totalInvestable).toBe(7200);
+            expect(result.suggestion.stockCycle?.remainingStockBalance).toBe(5200);
+            expect(notifyMonthlySuggestionIfNew).not.toHaveBeenCalled();
         });
     });
 

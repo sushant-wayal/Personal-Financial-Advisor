@@ -512,9 +512,12 @@ export async function getOrGenerateInvestmentSuggestion(options?: {
     const suggestedGold = distributedBuckets.gold;
 
     if (active) {
-        const activeRemainingStock = active.remainingStockBalance != null
-            ? active.remainingStockBalance
-            : (active.totalStockInvestable || baseStockInvestable);
+        const stockSpillover = active.stockSpillover ?? 0;
+        const totalStockInvestable = baseStockInvestable + stockSpillover;
+        const priorTotalStock = active.totalStockInvestable ?? 0;
+        const priorRemainingStock = active.remainingStockBalance ?? priorTotalStock;
+        const stockUsed = Math.max(0, priorTotalStock - priorRemainingStock);
+        const remainingStockBalance = Math.max(0, totalStockInvestable - stockUsed);
 
         const liveActive = {
             ...active,
@@ -529,9 +532,9 @@ export async function getOrGenerateInvestmentSuggestion(options?: {
                 : baseInvestable,
             stockInvestableRate: stockPhaseRate,
             baseStockInvestable,
-            stockSpillover: active.stockSpillover ?? 0,
-            totalStockInvestable: active.totalStockInvestable || baseStockInvestable,
-            remainingStockBalance: activeRemainingStock,
+            stockSpillover,
+            totalStockInvestable,
+            remainingStockBalance,
             suggestedEquity,
             suggestedDebt,
             suggestedGold,
@@ -550,14 +553,28 @@ export async function getOrGenerateInvestmentSuggestion(options?: {
                 totalInvestable: liveActive.totalInvestable,
                 stockInvestableRate: stockPhaseRate,
                 baseStockInvestable,
-                stockSpillover: active.stockSpillover ?? 0,
-                totalStockInvestable: liveActive.totalStockInvestable,
-                remainingStockBalance: activeRemainingStock,
+                stockSpillover,
+                totalStockInvestable,
+                remainingStockBalance,
                 suggestedEquity,
                 suggestedDebt,
                 suggestedGold,
             },
         }).catch(() => null);
+
+        const wasActionable =
+            (active.totalInvestable ?? 0) > 0 ||
+            (active.phase !== "CRISIS" && priorTotalStock > 0);
+        const isActionable =
+            liveActive.totalInvestable > 0 ||
+            (phase !== "CRISIS" && totalStockInvestable > 0);
+        if (!options?.skipNotification && !wasActionable && isActionable) {
+            try {
+                await notifyMonthlySuggestionIfNew(liveActive);
+            } catch (err) {
+                console.warn("[investmentEngine] Notification dispatch notice:", err);
+            }
+        }
 
         return buildSuggestionResult(liveActive, config, cycleDays, null, surplusComp, mfMinInvestments);
     }
@@ -610,9 +627,11 @@ export async function getOrGenerateInvestmentSuggestion(options?: {
     });
 
     if (!options?.skipNotification && created?.id) {
-        void notifyMonthlySuggestionIfNew(created).catch((err) => {
+        try {
+            await notifyMonthlySuggestionIfNew(created);
+        } catch (err) {
             console.warn("[investmentEngine] Notification dispatch notice:", err);
-        });
+        }
     }
 
     return buildSuggestionResult(created, config, cycleDays, null, surplusComp, mfMinInvestments);

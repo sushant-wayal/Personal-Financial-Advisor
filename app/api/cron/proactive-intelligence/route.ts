@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runDailyProactiveIntelligence } from "../../../../src/services/proactiveIntelligence";
 
+export const maxDuration = 300;
+
 export async function GET(req: NextRequest) {
   try {
     const authHeader = req.headers.get("authorization");
