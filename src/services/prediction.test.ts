@@ -29,10 +29,10 @@ describe('prediction service', () => {
         monthlyExpenses: 3000,
       });
 
-      (prisma.transaction.findMany as any).mockResolvedValue([]);
-      (prisma.transaction.aggregate as any)
-        .mockResolvedValueOnce({ _sum: { amount: 15000 } })
-        .mockResolvedValueOnce({ _sum: { amount: 9000 } });
+      (prisma.transaction.findMany as any).mockResolvedValue([
+        { amount: 15000, type: 'CREDIT', transactionType: 'SALARY' },
+        { amount: 9000, type: 'DEBIT', transactionType: 'EXPENSE' },
+      ]);
 
       const result = await predictMonthEndBalance();
 
