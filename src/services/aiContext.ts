@@ -248,6 +248,8 @@ export async function buildFinancialContext(limit = 24) {
                 currency,
                 balance: profile.balance,
                 balanceLabel: formatCurrency(profile.balance || 0, currency),
+                brokerBalance: profile.brokerBalance ?? 0,
+                brokerBalanceLabel: formatCurrency(profile.brokerBalance || 0, currency),
                 emergencyFundMonths: profile.emergencyFundMonths,
                 monthlyIncome: profile.monthlyIncome,
                 monthlyIncomeLabel: formatCurrency(profile.monthlyIncome || 0, currency),
@@ -409,6 +411,8 @@ export function buildAdvisorSystemPrompt(options?: { structured?: boolean }) {
         "Use the provided financial context as the source of truth. You also have access to database query tools — use them when you need data that is more specific, more recent, or more granular than what the initial context provides.",
 
         "Base recommendations on balance, emergency fund, savings rate, burn rate, runway, goals, spending patterns, subscriptions, and other available financial information.",
+
+        "BROKER WALLET SEMANTICS: `profile.balance` is liquid bank cash (used for emergency fund, goals, and expenses). `profile.brokerBalance` is uninvested cash held in the broker wallet (Groww) earmarked for future stock buys — it IS part of Net Worth and ready for stock orders, and is NOT emergency cash unless withdrawn to the bank.",
 
         "GOAL TRACKING SEMANTICS (CRITICAL): For every goal, `targetAmount` is the original total goal cost; `spentAmount` is money ALREADY SPENT toward that goal via tagged expense transactions (NOT a remaining gap or shortfall); `resultantTargetAmount` (`max(0, targetAmount - spentAmount)`) is the remaining target still needed after accounting for what was already spent; `currentAmount` is the current savings allocated toward `resultantTargetAmount`; and `remainingShortfall` (`max(0, resultantTargetAmount - currentAmount)`) is the actual remaining funding gap still left to save. Never treat `spentAmount` as money still needed.",
 

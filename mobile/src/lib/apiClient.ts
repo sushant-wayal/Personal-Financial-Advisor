@@ -88,6 +88,18 @@ export function apiPut<T = unknown>(path: string, body?: unknown, options?: Requ
   });
 }
 
+export function apiPatch<T = unknown>(path: string, body?: unknown, options?: RequestInit): Promise<T> {
+  return apiFetch<T>(path, {
+    ...options,
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...options?.headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
 export function apiDelete<T = unknown>(path: string, options?: RequestInit): Promise<T> {
   return apiFetch<T>(path, { ...options, method: "DELETE" });
 }

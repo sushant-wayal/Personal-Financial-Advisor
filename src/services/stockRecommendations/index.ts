@@ -33,6 +33,7 @@ import type {
   CapitalAllocation,
 } from "../../types/stockIntelligence";
 import { getDataProviderStatus, fetchUniverseData, isStockTradingDay } from "../marketData";
+import { updateBrokerBalanceBy } from "../balance";
 import { detectMarketRegime } from "../stockAnalysis/regime";
 import { computeIndicators } from "../stockAnalysis/indicators";
 import { computeStockScore, screenUniverse } from "../stockAnalysis/scoring";
@@ -1087,6 +1088,9 @@ export async function executeStockSell(params: {
     brokerage,
   });
 
+  // Credit net sale proceeds to uninvested broker balance (Groww keeps proceeds until withdrawn)
+  const brokerBalance = await updateBrokerBalanceBy(netProceeds);
+
   return {
     ok: true,
     symbol,
@@ -1096,6 +1100,7 @@ export async function executeStockSell(params: {
     tradeValue,
     brokerage,
     netProceeds,
+    ...(brokerBalance !== null ? { brokerBalance } : {}),
     message: `Recorded sale of ${sellQty} share${sellQty === 1 ? "" : "s"} of ${symbol} @ ₹${executedPrice.toFixed(2)} (Net: ₹${netProceeds.toFixed(2)}, Remaining: ${remainingQuantity}).`,
   };
 }

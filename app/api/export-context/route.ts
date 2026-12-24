@@ -114,6 +114,7 @@ export async function GET() {
 
         const currency = profile?.currency || "INR";
         const ownerName = profile?.ownerName || "User";
+        const brokerBalance = Math.max(0, profile?.brokerBalance ?? 0);
         const monthlySurplus = (profile?.monthlyIncome ?? 0) - (profile?.monthlyExpenses ?? 0);
 
         // ────────────────────────────────────────────
@@ -134,6 +135,7 @@ export async function GET() {
         sections.push(`- **Name:** ${ownerName}`);
         sections.push(`- **Currency:** ${currency}`);
         sections.push(`- **Bank Balance:** ${fmt(profile?.balance ?? 0, currency)}`);
+        sections.push(`- **Broker / Groww Balance (Uninvested Stock Cash):** ${fmt(brokerBalance, currency)}`);
         sections.push(`- **Monthly Income:** ${fmt(profile?.monthlyIncome ?? 0, currency)} _(90-day rolling average)_`);
         sections.push(`- **Monthly Expenses:** ${fmt(profile?.monthlyExpenses ?? 0, currency)} _(90-day rolling average)_`);
         sections.push(`- **Monthly Surplus:** ${fmt(monthlySurplus, currency)}`);
@@ -144,7 +146,7 @@ export async function GET() {
         sections.push("\n---\n\n## 💰 Net Worth Breakdown\n");
 
         // Calculate asset totals
-        let totalAssets = bankBalance;
+        let totalAssets = bankBalance + brokerBalance;
         totalAssets += ppf.reduce((s, i) => s + (i.currentWorth ?? i.currentBalance), 0);
         totalAssets += epf.reduce((s, i) => s + (i.currentWorth ?? i.currentBalance), 0);
         totalAssets += fd.reduce((s, i) => s + (i.currentWorth ?? i.principalAmount), 0);
@@ -174,6 +176,7 @@ export async function GET() {
         sections.push("\n### Assets\n");
 
         sections.push(`**Liquid Cash:** ${fmt(bankBalance, currency)}\n`);
+        sections.push(`**Broker / Groww Balance (Uninvested):** ${fmt(brokerBalance, currency)}\n`);
 
         if (ppf.length > 0) {
             sections.push("**PPF Accounts:**\n");

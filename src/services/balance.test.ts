@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getTransactionImpact, updateProfileBalanceBy, getTransactionsNetImpact, getLast30DaysNetImpact } from './balance';
+import { getTransactionImpact, getBrokerBalanceImpact, updateProfileBalanceBy, updateBrokerBalanceBy, getTransactionsNetImpact, getLast30DaysNetImpact } from './balance';
 import { prisma } from '../lib/prisma';
 
 // Mock prisma client
 vi.mock('../lib/prisma', () => ({
   prisma: {
     financialProfile: {
+      findFirst: vi.fn(),
       update: vi.fn(),
     },
     transaction: {
@@ -32,6 +33,39 @@ describe('balance service', () => {
 
     it('defaults to debit for unknown types', () => {
       expect(getTransactionImpact(100, 'UNKNOWN')).toBe(-100);
+    });
+    it('handles broker deposit and withdrawal impacts oppositely from bank balance', () => {
+      expect(getTransactionImpact(1000, 'BROKER DEPOSIT')).toBe(-1000);
+      expect(getTransactionImpact(1000, 'BROKER WITHDRAWAL')).toBe(1000);
+      expect(getBrokerBalanceImpact(1000, 'BROKER DEPOSIT')).toBe(1000);
+      expect(getBrokerBalanceImpact(1000, 'BROKER WITHDRAWAL')).toBe(-1000);
+      expect(getBrokerBalanceImpact(1000, 'EXPENSE')).toBe(0);
+    });
+  });
+
+  describe('updateBrokerBalanceBy', () => {
+    it('increments and rounds broker balance, clamping at zero', async () => {
+      (prisma.financialProfile.findFirst as any).mockResolvedValueOnce({ id: 'p1', brokerBalance: 22.9 });
+      const next = await updateBrokerBalanceBy(100.1);
+      expect(next).toBe(123);
+      expect(prisma.financialProfile.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { brokerBalance: 123 },
+      });
+
+      (prisma.financialProfile.findFirst as any).mockResolvedValueOnce({ id: 'p1', brokerBalance: 22.9 });
+      const clamped = await updateBrokerBalanceBy(-500);
+      expect(clamped).toBe(0);
+      expect(prisma.financialProfile.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { brokerBalance: 0 },
+      });
+    });
+
+    it('skips update when delta is zero or invalid', async () => {
+      expect(await updateBrokerBalanceBy(0)).toBeNull();
+      expect(await updateBrokerBalanceBy(NaN)).toBeNull();
+      expect(prisma.financialProfile.findFirst).not.toHaveBeenCalled();
     });
   });
 

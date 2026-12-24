@@ -1027,11 +1027,19 @@ export default function StockIntelligenceScreen() {
                     Monthly stock allocation governed by your financial phase.
                   </Text>
                 </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={{ fontSize: 9, color: "#888888", textTransform: "uppercase" }}>Liquid Bank Cash</Text>
-                  <Text style={{ fontSize: 12, fontWeight: "700", color: "#ffffff" }}>
-                    {formatCurrencyAmount(capital?.verifiedLiquidCash ?? 0, "INR")}
-                  </Text>
+                <View style={{ alignItems: "flex-end", gap: 4 }}>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={{ fontSize: 9, color: "#888888", textTransform: "uppercase" }}>Liquid Bank Cash</Text>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#ffffff" }}>
+                      {formatCurrencyAmount(capital?.verifiedLiquidCash ?? 0, "INR")}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    <Text style={{ fontSize: 9, color: "#888888", textTransform: "uppercase" }}>Groww Balance</Text>
+                    <Text style={{ fontSize: 12, fontWeight: "700", color: "#22d3ee" }}>
+                      ₹{(capital?.brokerBalance ?? 0).toFixed(2)}
+                    </Text>
+                  </View>
                 </View>
               </View>
 
@@ -1381,8 +1389,18 @@ export default function StockIntelligenceScreen() {
                       <Text style={{ fontSize: 13, fontWeight: "700", color: "#ffffff" }}>Cycle Stock Budget Used:</Text>
                       <Text style={{ fontSize: 13, fontWeight: "800", color: "#34d399" }}>₹{total.toFixed(2)}</Text>
                     </View>
+                    <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
+                      <Text style={{ fontSize: 11, color: "#aaaaaa" }}>Groww Balance Available:</Text>
+                      <Text style={{ fontSize: 11, fontWeight: "700", color: "#22d3ee" }}>₹{(capital?.brokerBalance ?? 0).toFixed(2)}</Text>
+                    </View>
+                    {total > (capital?.brokerBalance ?? 0) && (
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 2 }}>
+                        <Text style={{ fontSize: 11, fontWeight: "600", color: "#fbbf24" }}>Add from Bank to Groww:</Text>
+                        <Text style={{ fontSize: 11, fontWeight: "700", color: "#fbbf24" }}>₹{(total - (capital?.brokerBalance ?? 0)).toFixed(2)}</Text>
+                      </View>
+                    )}
                     <Text style={{ fontSize: 10, color: "#777777", marginTop: 4, lineHeight: 14 }}>
-                      Deducted from cycle stock budget. Bank account balance is untouched.
+                      Deducted from Groww balance and cycle stock budget. Track top-ups as BROKER DEPOSIT.
                     </Text>
                   </View>
                 );

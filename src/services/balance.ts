@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 
-export const CREDIT_TYPES = new Set(["CREDIT", "CREDITED", "SALARY", "REFUND", "INCOME", "PPF WITHDRAWAL", "EPF WITHDRAWAL"]);
+export const CREDIT_TYPES = new Set(["CREDIT", "CREDITED", "SALARY", "REFUND", "INCOME", "PPF WITHDRAWAL", "EPF WITHDRAWAL", "BROKER WITHDRAWAL"]);
 export const DEBIT_TYPES = new Set([
     "DEBIT",
     "DEBITED",
@@ -14,6 +14,7 @@ export const DEBIT_TYPES = new Set([
     "SUBSCRIPTION",
     "TRANSFER",
     "PPF DEPOSIT",
+    "BROKER DEPOSIT",
 ]);
 
 function normalizeType(value?: string | null) {
@@ -29,12 +30,39 @@ export function getTransactionImpact(amount: number, type?: string | null, trans
     return -normalizedAmount;
 }
 
+export function getBrokerBalanceImpact(amount: number, type?: string | null, transactionType?: string | null) {
+    const normalized = normalizeType(transactionType || type);
+    const normalizedAmount = Math.abs(amount || 0);
+
+    if (normalized === "BROKER DEPOSIT") return normalizedAmount;
+    if (normalized === "BROKER WITHDRAWAL") return -normalizedAmount;
+    return 0;
+}
+
 export async function updateProfileBalanceBy(delta: number, client: Prisma.TransactionClient | typeof prisma = prisma) {
     if (!Number.isFinite(delta) || delta === 0) return;
     await client.financialProfile.update({
         where: { id: "default" },
         data: { balance: { increment: delta } },
     });
+}
+
+export async function updateBrokerBalanceBy(
+    delta: number,
+    client: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<number | null> {
+    if (!Number.isFinite(delta) || delta === 0) return null;
+    if (!client.financialProfile?.findFirst || !client.financialProfile?.update) return null;
+    const profile = await client.financialProfile.findFirst({
+        select: { id: true, brokerBalance: true },
+    });
+    if (!profile) return null;
+    const next = Math.max(0, Number(((profile.brokerBalance ?? 0) + delta).toFixed(2)));
+    await client.financialProfile.update({
+        where: { id: profile.id },
+        data: { brokerBalance: next },
+    });
+    return next;
 }
 
 export async function getTransactionsNetImpact(where?: Prisma.TransactionWhereInput) {

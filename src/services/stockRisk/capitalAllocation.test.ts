@@ -493,4 +493,34 @@ describe("capitalAllocation — Cycle-Based Stock Trading Safeguards", () => {
     expect(result.remainingCycleStockBalance).toBe(454); // 1147 - (686 + 6.71 charges)
     expect(result.potentiallyDeployableCash).toBe(454);
   });
+
+  it("includes uninvested brokerBalance in deployable cash and computes topUpNeeded", async () => {
+    vi.mocked(prisma.financialProfile.findFirst).mockResolvedValue({
+      balance: 200,
+      brokerBalance: 500,
+      monthlyIncome: 50000,
+      monthlyExpenses: 20000,
+      emergencyFundMonths: 6,
+    } as any);
+    vi.mocked(prisma.stock.findMany).mockResolvedValue([]);
+    vi.mocked(investmentEngineService.determinePhase).mockReturnValue("WEALTH_BUILDING");
+    vi.mocked(investmentEngineService.getOrGenerateInvestmentSuggestion).mockResolvedValue({
+      suggestion: {
+        id: "test-sug-broker",
+        status: "ACTIVE",
+        totalStockInvestable: 1000,
+        remainingStockBalance: 1000,
+        stockCycle: {
+          totalInvestable: 1000,
+          remainingStockBalance: 1000,
+        },
+      },
+    } as any);
+
+    const result = await calculateCapitalAllocation("BULLISH");
+
+    expect(result.brokerBalance).toBe(500);
+    expect(result.potentiallyDeployableCash).toBe(700); // 200 bank + 500 broker
+    expect(result.topUpNeeded).toBe(Math.max(0, Math.round((result.eligibleNewPurchaseBudget - 500) * 100) / 100));
+  });
 });

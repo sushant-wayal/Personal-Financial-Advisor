@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { deterministicParse } from "./transactionParser";
 import { autoCategorize, findOrCreateCategory } from "./categorizer";
-import { getTransactionImpact, updateProfileBalanceBy } from "./balance";
+import { getBrokerBalanceImpact, getTransactionImpact, updateBrokerBalanceBy, updateProfileBalanceBy } from "./balance";
 import { adviseGoals } from "./GoalAdvisorService";
 import { getGoalOverview } from "./goals";
 import { isEligibleGoalTransaction, reconcileGoalSpending } from "./goalSpending";
@@ -175,6 +175,12 @@ async function applyTransactionSideEffects(amount: number, transactionType: stri
     console.info("[transaction-ingestion] applying side effects", { amount, transactionType });
     const impact = getTransactionImpact(amount, transactionType, transactionType);
     await updateProfileBalanceBy(impact);
+
+    const brokerImpact = getBrokerBalanceImpact(amount, transactionType, transactionType);
+    if (brokerImpact !== 0) {
+        const nextBrokerBalance = await updateBrokerBalanceBy(brokerImpact);
+        console.info(`[transaction-ingestion] Updated broker balance by ${brokerImpact}, now ${nextBrokerBalance}`);
+    }
 
     const normalizedType = (transactionType || "").toUpperCase().trim();
     if (normalizedType === "PPF DEPOSIT" || normalizedType === "PPF WITHDRAWAL") {

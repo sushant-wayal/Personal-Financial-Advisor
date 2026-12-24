@@ -90,6 +90,7 @@ export default function SettingsClient() {
                         ownerName: "",
                         currency: "INR",
                         balance: 0,
+                        brokerBalance: 0,
                         emergencyFundMonths: 6,
                         monthlyIncome: 0,
                         monthlyExpenses: 0,
@@ -258,6 +259,23 @@ export default function SettingsClient() {
                                         onChange={(e) => setProfile({ ...profile, balance: Number(e.target.value) })}
                                         placeholder="0"
                                     />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="broker-balance">Groww / Broker Balance</Label>
+                                    <Input
+                                        id="broker-balance"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={Math.round((profile?.brokerBalance ?? 0) * 100) / 100}
+                                        onChange={(e) => setProfile({ ...profile, brokerBalance: Math.max(0, Number(e.target.value)) })}
+                                        placeholder="0"
+                                    />
+                                    <p className="text-[11px] text-muted-foreground">
+                                        Uninvested cash sitting in Groww for future stock buys.
+                                    </p>
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-4">

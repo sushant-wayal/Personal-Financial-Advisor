@@ -98,6 +98,7 @@ model FinancialProfile {
   ownerName           String?
   currency            String   @default("INR")
   balance             Float    @default(0)
+  brokerBalance       Float    @default(0)
   emergencyFund       Float    @default(0)
   emergencyFundMonths Int      @default(6)
   monthlyIncome       Float    @default(0)

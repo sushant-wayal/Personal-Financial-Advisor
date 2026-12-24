@@ -72,7 +72,8 @@ export async function calculateCapitalAllocation(
   }
 
   const verifiedLiquidCash = Math.max(0, profile.balance ?? 0);
-  if (verifiedLiquidCash === 0) {
+  const brokerBalance = Math.max(0, profile.brokerBalance ?? 0);
+  if (verifiedLiquidCash === 0 && brokerBalance === 0) {
     warnings.push("Liquid bank balance is ₹0. No cash available for trading.");
   }
 
@@ -188,8 +189,8 @@ export async function calculateCapitalAllocation(
 
   const cycleMfInvestable = currentCycleSuggestion?.totalInvestable ?? 0;
 
-  // Direct-equity swing trading operates on the cycle's stock credit, bounded by available bank balance
-  const potentiallyDeployableCash = Math.min(verifiedLiquidCash, remainingCycleStockBalance);
+  // Direct-equity swing trading operates on the cycle's stock credit, bounded by bank + uninvested broker cash
+  const potentiallyDeployableCash = Math.min(verifiedLiquidCash + brokerBalance, remainingCycleStockBalance);
 
   // 3. Financial phase restriction
   const cycleInfo = await detectSalaryCycle();
@@ -395,6 +396,8 @@ export async function calculateCapitalAllocation(
     cycleStockTradingPool,
     remainingCycleStockBalance,
     cycleMfInvestable,
+    brokerBalance,
+    topUpNeeded: Math.max(0, Math.round((eligibleNewPurchaseBudget - brokerBalance) * 100) / 100),
     drawdownThrottleFactor,
     availablePositionSlots: availableSlots,
     slotCapacity,
@@ -441,6 +444,8 @@ function createBlockedAllocation(
     cycleStockTradingPool: 0,
     remainingCycleStockBalance: 0,
     cycleMfInvestable: 0,
+    brokerBalance: 0,
+    topUpNeeded: 0,
   };
 }
 

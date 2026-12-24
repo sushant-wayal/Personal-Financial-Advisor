@@ -39,6 +39,7 @@ describe("Networth EPF API routes", () => {
                 data: {
                     epf: [epfRow],
                     balance: 50000,
+                    brokerBalance: 22.9,
                 },
             },
         ]);
@@ -50,8 +51,10 @@ describe("Networth EPF API routes", () => {
         const sqlText = sqlStrings.join(" ");
         expect(sqlText).toContain('SELECT * FROM "EPFAccount"');
         expect(sqlText).toContain('FROM "Stock" WHERE "currentQuantity" > 0');
+        expect(sqlText).toContain('"brokerBalance"');
         expect(body.assets.ePFAccount).toEqual([epfRow]);
-        expect(body.totals.assets).toBe(300000);
+        expect(body.assets["Broker Balance"][0].currentWorth).toBe(22.9);
+        expect(body.totals.assets).toBe(300022.9);
     });
 
     it("POST /api/networth/ePFAccount persists all fields and syncs currentWorth", async () => {

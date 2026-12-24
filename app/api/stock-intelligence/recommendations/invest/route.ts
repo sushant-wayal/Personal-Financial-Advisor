@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
 import { calculateStockBrokerage, calculateStockCharges } from "@/src/services/shared";
+import { updateBrokerBalanceBy } from "@/src/services/balance";
 
 export async function POST(req: NextRequest) {
   try {
@@ -165,8 +166,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Note: Bank profile balance is preserved untouched here because transfers
-    // to broker funds (Groww) are automatically tracked via debit transactions.
+    // Deduct purchase + charges from broker wallet (clamped at 0; bank transfers are tracked separately via BROKER DEPOSIT)
+    const brokerBalance = await updateBrokerBalanceBy(-totalDeduction);
 
     return NextResponse.json({
       ok: true,
@@ -179,6 +180,7 @@ export async function POST(req: NextRequest) {
       totalDeduction,
       investedAmount: tradeValue,
       remainingStockBalance: newRemainingStockBalance,
+      ...(brokerBalance !== null ? { brokerBalance } : {}),
       message: `Successfully recorded purchase of ${quantity} shares of ${symbol} @ ₹${executedPrice.toFixed(2)} (Invested: ₹${tradeValue.toFixed(2)}, Charges: ₹${brokerage.toFixed(2)}, Budget Used: ₹${totalDeduction.toFixed(2)}).`,
     });
   } catch (error: unknown) {

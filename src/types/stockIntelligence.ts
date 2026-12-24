@@ -237,6 +237,10 @@ export type CapitalAllocation = {
   remainingCycleStockBalance?: number;
   /** Active cycle MF investable carveout */
   cycleMfInvestable?: number;
+  /** Uninvested cash currently sitting in broker wallet (e.g. Groww) */
+  brokerBalance?: number;
+  /** Additional bank transfer needed into broker to fund eligibleNewPurchaseBudget */
+  topUpNeeded?: number;
   /** Drawdown throttle factor (0.0 - 1.0) */
   drawdownThrottleFactor?: number;
   /** Available open position slots (0 - 5) */

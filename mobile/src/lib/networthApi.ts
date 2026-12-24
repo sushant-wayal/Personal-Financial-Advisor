@@ -1,5 +1,5 @@
 
-import { apiGet, apiPost, apiPut, apiDelete } from "./apiClient";
+import { apiGet, apiPost, apiPut, apiPatch, apiDelete } from "./apiClient";
 
 export interface NetWorthItem {
   id?: string;
@@ -37,4 +37,8 @@ export function updateNetWorth(type: string, id: string, data: unknown) {
 
 export function deleteNetWorth(type: string, id: string) {
   return apiDelete(`/api/networth/${type}/${id}`);
+}
+
+export function updateBrokerBalance(brokerBalance: number) {
+  return apiPatch<{ ok: boolean; profile: { brokerBalance: number } }>("/api/profile", { brokerBalance });
 }

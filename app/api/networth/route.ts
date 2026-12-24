@@ -23,12 +23,14 @@ export async function GET() {
                 'borrowed', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM "BorrowedLiability") t),
                 'mutualFund', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "schemeName", "schemeCode", "isin", "planType", "option", "currentUnits", "currentNav", "currentWorth", "minInvestment", "setupDate", "createdAt", "updatedAt" FROM "MutualFund") t),
                 'stock', (SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT "id", "symbol", "exchange", "currentQuantity", "currentPrice", "currentWorth", "avgBuyPrice", "investedAmount", "setupDate", "createdAt", "updatedAt" FROM "Stock" WHERE "currentQuantity" > 0) t),
-                'balance', (SELECT COALESCE((SELECT "balance" FROM "FinancialProfile" LIMIT 1), 0))
+                'balance', (SELECT COALESCE((SELECT "balance" FROM "FinancialProfile" LIMIT 1), 0)),
+                'brokerBalance', (SELECT COALESCE((SELECT "brokerBalance" FROM "FinancialProfile" LIMIT 1), 0))
             ) as data;
         `;
 
         const d = rawRes[0]?.data || {};
         const bankBalance = Number(d.balance || 0);
+        const brokerBalance = Number(d.brokerBalance || 0);
 
         const ppf = d.ppf || [];
         const epf = d.epf || [];
@@ -49,6 +51,7 @@ export async function GET() {
 
         const assets = {
             "Bank Balance": [{ id: "bank_balance", bankName: "Liquid Cash", currentWorth: bankBalance }],
+            "Broker Balance": [{ id: "broker_balance", bankName: "Groww Balance", currentWorth: brokerBalance }],
             pPFAccount: ppf,
             ePFAccount: epf,
             fDAccount: fd,
@@ -70,7 +73,7 @@ export async function GET() {
             borrowedLiability: borrowed
         };
 
-        let totalAssets = bankBalance;
+        let totalAssets = bankBalance + brokerBalance;
         let totalLiabilities = 0;
 
         totalAssets += ppf.reduce((sum: number, item: any) => sum + Number(item.currentWorth ?? item.currentBalance ?? 0), 0);

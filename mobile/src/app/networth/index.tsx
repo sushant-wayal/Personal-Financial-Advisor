@@ -1,10 +1,10 @@
 import React, { useState, useMemo, useCallback } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, LayoutAnimation, Platform, UIManager } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, LayoutAnimation, Platform, UIManager, Modal, TextInput, Alert } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
-import { fetchNetWorth, NetWorthData } from "../../lib/networthApi";
+import { fetchNetWorth, updateBrokerBalance, NetWorthData } from "../../lib/networthApi";
 import { NETWORTH_CONFIG } from "../../lib/networthConfig";
 import { getClientCache, setClientCache } from "../../lib/clientCache";
 import { NetWorthSkeleton } from "../../components/LoadingSkeleton";
@@ -186,6 +186,9 @@ export default function NetWorthScreen() {
   const [activeFilter, setActiveFilter] = useState<FilterTab>("ALL");
   // All accordions collapsed by default
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [brokerModalOpen, setBrokerModalOpen] = useState(false);
+  const [brokerInput, setBrokerInput] = useState("");
+  const [savingBroker, setSavingBroker] = useState(false);
 
   // Extract stock items and subscribe to real-time quotes before any early return
   const stockItems = useMemo(() => (data?.assets?.stock || []) as any[], [data?.assets?.stock]);
@@ -261,14 +264,36 @@ export default function NetWorthScreen() {
   const displayTotalAssets = (totals.assets || 0) + stockDelta;
   const displayNetWorth = (totals.netWorth || 0) + stockDelta;
 
-  // Extract Bank Balance as a clean minimal pill
+  // Extract Bank Balance and Broker (Groww) Balance as clean minimal pills
   const bankBalanceItem = assets["Bank Balance"]?.[0];
   const bankBalanceValue = Number(bankBalanceItem?.currentWorth ?? 0);
+  const brokerBalanceItem = assets["Broker Balance"]?.[0];
+  const brokerBalanceValue = Number(brokerBalanceItem?.currentWorth ?? 0);
+
+  const handleSaveBrokerBalance = async () => {
+    const parsed = Number(brokerInput);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      Alert.alert("Invalid amount", "Enter a non-negative Groww balance.");
+      return;
+    }
+    setSavingBroker(true);
+    try {
+      await updateBrokerBalance(parsed);
+      const refreshed = await fetchNetWorth();
+      setData(refreshed);
+      setClientCache("app:networth-data", refreshed);
+      setBrokerModalOpen(false);
+    } catch (err) {
+      Alert.alert("Update failed", err instanceof Error ? err.message : "Could not save Groww balance.");
+    } finally {
+      setSavingBroker(false);
+    }
+  };
 
   // Build structured groups for other constructs
   const allGroups = [
     ...Object.entries(assets)
-      .filter(([type]) => type !== "Bank Balance")
+      .filter(([type]) => type !== "Bank Balance" && type !== "Broker Balance")
       .map(([type, items]) => ({
         type,
         category: "asset" as const,
@@ -376,6 +401,26 @@ export default function NetWorthScreen() {
           </View>
           <Text style={styles.liquidCashValue}>{formatCurrency(bankBalanceValue)}</Text>
         </View>
+
+        {/* Tappable Groww / Broker Wallet Balance Card */}
+        <Pressable
+          style={[styles.liquidCashCard, { borderColor: "rgba(34, 211, 238, 0.25)", marginTop: -6 }]}
+          onPress={() => {
+            setBrokerInput(String(Number(brokerBalanceValue.toFixed(2))));
+            setBrokerModalOpen(true);
+          }}
+        >
+          <View style={styles.liquidCashLeft}>
+            <View style={[styles.liquidCashDot, { backgroundColor: "#22d3ee" }]} />
+            <Text style={styles.liquidCashTitle}>Groww Balance</Text>
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Text style={[styles.liquidCashValue, { color: "#22d3ee" }]}>
+              ₹{brokerBalanceValue.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <MaterialIcons name="edit" size={14} color="rgba(34,211,238,0.7)" />
+          </View>
+        </Pressable>
 
         {/* Inline Horizontal Filter ScrollView with gesture protection */}
         <ScrollView
@@ -516,6 +561,47 @@ export default function NetWorthScreen() {
 
         <View style={{ height: 120 }} />
       </ScrollView>
+
+      <Modal
+        visible={brokerModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !savingBroker && setBrokerModalOpen(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Update Groww Balance</Text>
+            <Text style={styles.modalSubtitle}>
+              Uninvested cash sitting in Groww for future stock buys.
+            </Text>
+            <TextInput
+              style={styles.modalInput}
+              value={brokerInput}
+              onChangeText={setBrokerInput}
+              keyboardType="decimal-pad"
+              placeholder="0.00"
+              placeholderTextColor="#666"
+              autoFocus
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                style={styles.modalCancelBtn}
+                disabled={savingBroker}
+                onPress={() => setBrokerModalOpen(false)}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.modalSaveBtn, savingBroker && { opacity: 0.6 }]}
+                disabled={savingBroker}
+                onPress={handleSaveBrokerBalance}
+              >
+                <Text style={styles.modalSaveText}>{savingBroker ? "Saving..." : "Save"}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -626,6 +712,69 @@ const styles = StyleSheet.create({
     color: "#7dffa2",
     fontSize: 16,
     fontWeight: "700"
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.7)",
+    justifyContent: "center",
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: "#161618",
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+  },
+  modalTitle: {
+    color: "#ffffff",
+    fontSize: 17,
+    fontWeight: "700",
+    marginBottom: 4,
+  },
+  modalSubtitle: {
+    color: "#888888",
+    fontSize: 12,
+    marginBottom: 14,
+  },
+  modalInput: {
+    backgroundColor: "#0e0e0e",
+    borderWidth: 1,
+    borderColor: "rgba(34,211,238,0.35)",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: "#ffffff",
+    fontSize: 16,
+    fontWeight: "600",
+    marginBottom: 16,
+  },
+  modalActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+  },
+  modalCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  modalCancelText: {
+    color: "#cccccc",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  modalSaveBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: "#22d3ee",
+  },
+  modalSaveText: {
+    color: "#0e0e0e",
+    fontSize: 14,
+    fontWeight: "700",
   },
   
   filterScroll: { 

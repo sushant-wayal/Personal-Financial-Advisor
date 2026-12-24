@@ -1117,9 +1117,15 @@ export default function StockIntelligenceClient() {
                         Direct-equity swing trading allocation configured for your financial phase and refreshed with each investment cycle.
                       </CardDescription>
                     </div>
-                    <div className="text-right sm:self-auto shrink-0">
-                      <span className="text-[11px] text-muted-foreground block uppercase font-medium">Bank Liquid Cash</span>
-                      <span className="text-base font-bold text-foreground">{formatInr(capital?.verifiedLiquidCash)}</span>
+                    <div className="flex items-center gap-5 text-right sm:self-auto shrink-0">
+                      <div>
+                        <span className="text-[11px] text-muted-foreground block uppercase font-medium">Bank Liquid Cash</span>
+                        <span className="text-base font-bold text-foreground">{formatInr(capital?.verifiedLiquidCash)}</span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-muted-foreground block uppercase font-medium">Groww Balance</span>
+                        <span className="text-base font-bold text-cyan-400">₹{formatDecimal(capital?.brokerBalance ?? 0)}</span>
+                      </div>
                     </div>
                   </div>
                 </CardHeader>
@@ -1712,8 +1718,18 @@ export default function StockIntelligenceClient() {
                 <span className="text-foreground">Cycle Stock Budget Used:</span>
                 <span className="font-mono text-emerald-400">₹{formatDecimal(modalTotalDeducted)}</span>
               </div>
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>Groww Balance Available:</span>
+                <span className="font-mono text-cyan-400">₹{formatDecimal(capital?.brokerBalance ?? 0)}</span>
+              </div>
+              {modalTotalDeducted > (capital?.brokerBalance ?? 0) && (
+                <div className="flex justify-between text-xs font-medium text-amber-400">
+                  <span>Add from Bank to Groww:</span>
+                  <span className="font-mono">₹{formatDecimal(modalTotalDeducted - (capital?.brokerBalance ?? 0))}</span>
+                </div>
+              )}
               <p className="text-[11px] text-muted-foreground pt-1 leading-normal">
-                Deducted from your monthly cycle stock budget. Bank account balance is not deducted here (money transfers to Groww are tracked via bank debits).
+                Deducted from your Groww balance and monthly cycle stock budget. Bank transfers to Groww are tracked via <span className="font-mono">BROKER DEPOSIT</span> transactions.
               </p>
             </div>
           </div>

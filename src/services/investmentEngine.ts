@@ -275,7 +275,12 @@ export async function computeSurplus(cycleDays: number): Promise<SurplusComputat
 
     const isSelfTransfer = (t: any) => {
         const type = String(t.transactionType || t.type || "").toUpperCase();
-        return type === "TRANSFER" || type === "SELF_TRANSFER";
+        return (
+            type === "TRANSFER" ||
+            type === "SELF_TRANSFER" ||
+            type === "BROKER DEPOSIT" ||
+            type === "BROKER WITHDRAWAL"
+        );
     };
 
     const calcSurplus = (txs: any[]) => {

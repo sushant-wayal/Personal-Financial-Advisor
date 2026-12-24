@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "../../../../src/lib/prisma";
 import { findOrCreateCategory, teachMerchantCategory } from "../../../../src/services/categorizer";
-import { getTransactionImpact, updateProfileBalanceBy } from "../../../../src/services/balance";
+import { getBrokerBalanceImpact, getTransactionImpact, updateBrokerBalanceBy, updateProfileBalanceBy } from "../../../../src/services/balance";
 import {
     isEligibleGoalTransaction,
     reconcileGoalSpending,
@@ -76,10 +76,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         }
 
         const oldImpact = getTransactionImpact(existing.amount, existing.type, existing.transactionType);
+        const oldBrokerImpact = getBrokerBalanceImpact(existing.amount, existing.type, existing.transactionType);
         const newAmount = amount ?? existing.amount;
         const newType = transactionType || existing.type;
         const newTransactionType = transactionType || existing.transactionType || existing.type;
         const newImpact = getTransactionImpact(newAmount, newType, newTransactionType);
+        const newBrokerImpact = getBrokerBalanceImpact(newAmount, newType, newTransactionType);
 
         const tx = await prisma.$transaction(async (db) => {
             const updated = await db.transaction.update({
@@ -100,6 +102,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             });
 
             await updateProfileBalanceBy(newImpact - oldImpact, db);
+            await updateBrokerBalanceBy(newBrokerImpact - oldBrokerImpact, db);
             await reconcileGoalSpending([existing.goalId, updated.goalId], db);
 
             return updated;
@@ -132,11 +135,13 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
         }
 
         const impact = getTransactionImpact(existing.amount, existing.type, existing.transactionType);
+        const brokerImpact = getBrokerBalanceImpact(existing.amount, existing.type, existing.transactionType);
 
         await prisma.$transaction(async (db) => {
             await db.transaction.delete({ where: { id } });
             await reconcileGoalSpending([existing.goalId], db);
             await updateProfileBalanceBy(-impact, db);
+            await updateBrokerBalanceBy(-brokerImpact, db);
         });
 
         await removeEfTxOverrides([id]);

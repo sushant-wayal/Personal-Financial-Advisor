@@ -31,6 +31,8 @@ export const TRANSACTION_TYPES = [
     "PPF DEPOSIT",
     "PPF WITHDRAWAL",
     "EPF WITHDRAWAL",
+    "BROKER DEPOSIT",
+    "BROKER WITHDRAWAL",
     "OTHER",
 ];
 

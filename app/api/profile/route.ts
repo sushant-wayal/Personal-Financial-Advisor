@@ -13,6 +13,7 @@ export async function GET() {
             ok: true,
             profile: profile || {
                 balance: 0,
+                brokerBalance: 0,
                 emergencyFundMonths: 6,
                 efStrategy: "BALANCED",
                 currency: "INR"
@@ -110,6 +111,10 @@ export async function PUT(req: Request) {
                     ownerName: body.ownerName ?? existing.ownerName,
                     currency: body.currency ?? existing.currency,
                     balance: typeof body.balance === "number" ? body.balance : existing.balance,
+                    brokerBalance:
+                        typeof body.brokerBalance === "number" && Number.isFinite(body.brokerBalance)
+                            ? Math.max(0, Number(body.brokerBalance.toFixed(2)))
+                            : existing.brokerBalance,
                     monthlyIncome: typeof body.monthlyIncome === "number" ? body.monthlyIncome : existing.monthlyIncome,
                     monthlyExpenses: typeof body.monthlyExpenses === "number" ? body.monthlyExpenses : existing.monthlyExpenses,
                     emergencyFundMonths: incomingMonths !== null ? incomingMonths : existing.emergencyFundMonths,
@@ -127,6 +132,10 @@ export async function PUT(req: Request) {
                 ownerName: body.ownerName || null,
                 currency: body.currency || "INR",
                 balance: typeof body.balance === "number" ? body.balance : 0,
+                brokerBalance:
+                    typeof body.brokerBalance === "number" && Number.isFinite(body.brokerBalance)
+                        ? Math.max(0, Number(body.brokerBalance.toFixed(2)))
+                        : 0,
                 monthlyIncome: typeof body.monthlyIncome === "number" ? body.monthlyIncome : averages.monthlyIncome,
                 monthlyExpenses: typeof body.monthlyExpenses === "number" ? body.monthlyExpenses : averages.monthlyExpenses,
                 emergencyFundMonths: incomingMonths !== null ? incomingMonths : 6,
@@ -137,5 +146,30 @@ export async function PUT(req: Request) {
         return NextResponse.json({ ok: true, profile: created });
     } catch (e: any) {
         return NextResponse.json({ error: e.message || String(e) }, { status: 500 });
+    }
+}
+
+export async function PATCH(req: Request) {
+    try {
+        const body = await req.json();
+        const incoming = Number(body.brokerBalance);
+        if (body.brokerBalance == null || !Number.isFinite(incoming) || incoming < 0) {
+            return NextResponse.json({ error: "brokerBalance must be a non-negative number" }, { status: 400 });
+        }
+
+        const nextBrokerBalance = Number(incoming.toFixed(2));
+        const existing = await prisma.financialProfile.findFirst({ select: { id: true } });
+        const updated = existing
+            ? await prisma.financialProfile.update({
+                where: { id: existing.id },
+                data: { brokerBalance: nextBrokerBalance },
+            })
+            : await prisma.financialProfile.create({
+                data: { currency: "INR", balance: 0, brokerBalance: nextBrokerBalance },
+            });
+
+        return NextResponse.json({ ok: true, profile: updated });
+    } catch (e: unknown) {
+        return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
     }
 }
