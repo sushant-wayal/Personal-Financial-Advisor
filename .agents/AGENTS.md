@@ -174,3 +174,22 @@ A task is complete ONLY when all of the following criteria are met:
 - [ ] Git diff has been reviewed to ensure no accidental changes, debug code, or temporary files remain.
 - [ ] No unnecessary npm packages or external dependencies were added.
 - [ ] Financial calculation edge cases (zero, negative, overflow, rounding) were verified.
+- [ ] If any file under `mobile/` changed, mobile SemVer was bumped per Section 13.
+
+---
+
+## 13. Mobile App Versioning (`mobile/`)
+
+Whenever a task modifies files under `mobile/`, bump the mobile version in the same change before finishing — do NOT leave it stale for later manual calculation. Skip bumps for web-only, backend-only, docs-only, test-only, or `.agents/`-only changes.
+
+* **Files to keep in sync** (update all three together; leave root `package.json` alone unless asked):
+  - `mobile/app.json` (`expo.version`)
+  - `mobile/package.json` (`version`)
+  - `mobile/package-lock.json` (root `version` and `packages[""].version`)
+* **SemVer rules** (bump **once** per task/commit using the highest applicable level; lower digits reset to `0`):
+  - **MAJOR** (`X.0.0`): Full redesign, major architecture/navigation overhaul, or incompatible runtime change.
+  - **MINOR** (`X.Y.0`): New user-facing feature or capability (resets `PATCH` to `0`).
+  - **PATCH** (`X.Y.Z`): Bug/defect fix, UI/layout tweak, polish, refactor, or performance improvement.
+  - **No bump**: Pure doc, comment, or test-only changes.
+  - If a task mixes a feature and a fix, bump `MINOR` once (unless the user specifies otherwise).
+* **Mandatory callout**: `mobile/app.json` sets `"runtimeVersion": { "policy": "appVersion" }` and `.github/workflows/mobile-ota-update.yml` publishes OTA updates on pushes to `mobile/**`. Whenever you bump `expo.version`, explicitly remind the user in your final reply that older installed APKs will stop receiving OTA updates until a new APK is built and installed (and note if a native rebuild is required, e.g., for `google-services.json`, native plugins, or icon/splash changes).

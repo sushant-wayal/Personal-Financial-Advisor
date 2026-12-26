@@ -41,6 +41,7 @@ Step 8: Verify Financial Edge Cases & Numerical Invariants
 ### Step 1: Inspect Changed Files
 - Confirm that ONLY intended files inside appropriate directories were modified or created.
 - Ensure NO files outside `.agents/` were touched if the task was strictly agent system creation.
+- If any file under `mobile/` changed, verify `mobile/app.json`, `mobile/package.json`, and `mobile/package-lock.json` (root & `packages[""]`) were bumped together per `.agents/AGENTS.md` Section 13 (and remind the user about `runtimeVersion: appVersion` OTA impact).
 
 ### Step 2: Review Git Diff
 - Inspect `git diff` output to verify every change line by line.
@@ -114,3 +115,4 @@ If any step fails:
 - [ ] Linter clean with **0 errors and 0 warnings** (`npm run lint`)
 - [ ] Hygiene audit clean
 - [ ] Financial invariants verified
+- [ ] Mobile version bumped and synced (when `mobile/` changed)
