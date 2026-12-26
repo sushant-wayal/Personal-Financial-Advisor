@@ -21,7 +21,7 @@ import { useAdvisorContext } from "../../providers/AdvisorProvider";
 import { useTheme } from "../../providers/ThemeProvider";
 import ArtifactRenderer from "./ArtifactRenderer";
 import { ConfirmModal } from "../ConfirmModal";
-import { GeminiAmbientGlow, GeminiBorderRing, MotionReveal, SparkIcon, useToast } from "../ui/NorthPrimitives";
+import { GeminiAmbientGlow, GeminiBorderRing, MotionReveal, SparkIcon, useAndroidKeyboardInset, useToast } from "../ui/NorthPrimitives";
 import { AdvisorHistorySkeleton, AdvisorSuggestionsSkeleton } from "../ui/NorthSkeletons";
 import { apiUrl } from "../../lib/apiBaseUrl";
 import type { AdvisorResponse } from "../../types/advisor";
@@ -178,6 +178,7 @@ export default function AdvisorOverlay() {
   const { isAdvisorOpen, closeAdvisor } = useAdvisorContext();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const androidKbHeight = useAndroidKeyboardInset(isAdvisorOpen);
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<"chat" | "history">("chat");
@@ -411,19 +412,20 @@ export default function AdvisorOverlay() {
 
   if (!isAdvisorOpen) return null;
 
+  const containerStyle = [styles.root, Platform.OS === "android" ? { paddingBottom: androidKbHeight } : null];
+  const SheetWrapper = Platform.OS === "ios" ? KeyboardAvoidingView : View;
+  const wrapperProps = Platform.OS === "ios" ? { behavior: "padding" as const } : {};
+
   return (
     <Modal visible={isAdvisorOpen} transparent animationType="slide" onRequestClose={closeAdvisor} statusBarTranslucent>
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
+      <SheetWrapper style={containerStyle} {...wrapperProps}>
         <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: colors.backdrop }]} onPress={closeAdvisor} />
         <View
           style={[
             styles.sheet,
             {
               backgroundColor: colors.bgCanvas,
-              paddingBottom: Math.max(insets.bottom + 14, 24),
+              paddingBottom: androidKbHeight > 0 ? 10 : Math.max(insets.bottom + 14, 24),
               overflow: "hidden",
             },
           ]}
@@ -684,7 +686,7 @@ export default function AdvisorOverlay() {
             </View>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </SheetWrapper>
 
       <ConfirmModal
         visible={Boolean(deleteTarget)}

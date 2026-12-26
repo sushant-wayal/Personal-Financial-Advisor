@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   Animated,
   Easing,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
@@ -595,6 +596,30 @@ export function SwipeTabPager<T extends string>({
   );
 }
 
+// ─── Android Keyboard Inset (bypasses RN KeyboardAvoidingView hide bug) ─────
+
+export function useAndroidKeyboardInset(active: boolean): number {
+  const [kbHeight, setKbHeight] = useState(0);
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || !active) return;
+    // RN 0.81's KeyboardAvoidingView binds keyboardDidHide to _onKeyboardChange, leaving a stale nav-bar gap.
+    const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
+      setKbHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      setKbHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      setKbHeight(0);
+    };
+  }, [active]);
+
+  return active && Platform.OS === "android" ? kbHeight : 0;
+}
+
 // ─── Bottom Sheet Modal ───────────────────────────────────────────────────────
 
 export function BottomSheet({
@@ -618,6 +643,7 @@ export function BottomSheet({
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const androidKbHeight = useAndroidKeyboardInset(visible);
   const [translateY] = useState(() => new Animated.Value(48));
   const [opacity] = useState(() => new Animated.Value(0));
 
@@ -635,65 +661,72 @@ export function BottomSheet({
 
   if (!visible) return null;
 
+  const panel = (
+    <>
+      <Animated.View style={[styles.sheetBackdrop, { backgroundColor: colors.backdrop, opacity }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close sheet" />
+      </Animated.View>
+      <Animated.View
+        style={[
+          styles.sheetPanel,
+          {
+            backgroundColor: colors.bgSurface,
+            maxHeight: `${Math.round(maxHeightPct * 100)}%`,
+            paddingBottom: androidKbHeight > 0 ? 12 : Math.max(insets.bottom, 16),
+            transform: [{ translateY }],
+          },
+        ]}
+      >
+        <View style={[styles.sheetHandle, { backgroundColor: colors.dividerStrong }]} />
+        <View style={styles.sheetHeader}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={[styles.sheetTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+              {title}
+            </Text>
+            {subtitle ? (
+              <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={2}>
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            onPress={onClose}
+            style={({ pressed }) => [
+              styles.sheetCloseBtn,
+              { backgroundColor: colors.bgElevated, opacity: pressed ? 0.75 : 1 },
+            ]}
+          >
+            <Feather name="x" size={16} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+        {scrollable ? (
+          <ScrollView
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheetBody}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
+            {children}
+          </ScrollView>
+        ) : (
+          <View style={[styles.sheetBody, { flex: 1 }]}>{children}</View>
+        )}
+        {footer ? <View style={[styles.sheetFooter, { borderTopColor: colors.divider }]}>{footer}</View> : null}
+      </Animated.View>
+    </>
+  );
+
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView
-        style={styles.sheetRoot}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-      >
-        <Animated.View style={[styles.sheetBackdrop, { backgroundColor: colors.backdrop, opacity }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close sheet" />
-        </Animated.View>
-        <Animated.View
-          style={[
-            styles.sheetPanel,
-            {
-              backgroundColor: colors.bgSurface,
-              maxHeight: `${Math.round(maxHeightPct * 100)}%`,
-              paddingBottom: Math.max(insets.bottom, 16),
-              transform: [{ translateY }],
-            },
-          ]}
-        >
-          <View style={[styles.sheetHandle, { backgroundColor: colors.dividerStrong }]} />
-          <View style={styles.sheetHeader}>
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text style={[styles.sheetTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-                {title}
-              </Text>
-              {subtitle ? (
-                <Text style={[styles.sheetSubtitle, { color: colors.textMuted }]} numberOfLines={2}>
-                  {subtitle}
-                </Text>
-              ) : null}
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={onClose}
-              style={({ pressed }) => [
-                styles.sheetCloseBtn,
-                { backgroundColor: colors.bgElevated, opacity: pressed ? 0.75 : 1 },
-              ]}
-            >
-              <Feather name="x" size={16} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-          {scrollable ? (
-            <ScrollView
-              style={styles.sheetScroll}
-              contentContainerStyle={styles.sheetBody}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            <View style={[styles.sheetBody, { flex: 1 }]}>{children}</View>
-          )}
-          {footer ? <View style={[styles.sheetFooter, { borderTopColor: colors.divider }]}>{footer}</View> : null}
-        </Animated.View>
-      </KeyboardAvoidingView>
+      {Platform.OS === "ios" ? (
+        <KeyboardAvoidingView style={styles.sheetRoot} behavior="padding">
+          {panel}
+        </KeyboardAvoidingView>
+      ) : (
+        <View style={[styles.sheetRoot, { paddingBottom: androidKbHeight }]}>{panel}</View>
+      )}
     </Modal>
   );
 }
