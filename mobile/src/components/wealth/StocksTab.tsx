@@ -26,6 +26,7 @@ import {
   useToast,
 } from "../ui/NorthPrimitives";
 import { StocksSkeleton } from "../ui/NorthSkeletons";
+import { PaperPanel } from "./PaperPanel";
 
 function calculateStockCharges(tradeValue: number) {
   if (!tradeValue || tradeValue <= 0) {
@@ -126,23 +127,24 @@ export function StocksTab() {
   const { showToast } = useToast();
   const { showError, showSuccess } = useAlert();
 
-  const [sub, setSub] = useState<"recs" | "risk">("recs");
-  const stocksPan = useMemo(
-    () =>
-      PanResponder.create({
-        // Capture only non-edge horizontal drags so vertical scrolling and parent Wealth paging stay natural.
-        onMoveShouldSetPanResponderCapture: (_, g) => {
-          if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
-          return (sub === "recs" && g.dx < 0) || (sub === "risk" && g.dx > 0);
-        },
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderRelease: (_, g) => {
-          if (sub === "recs" && g.dx < -45) setSub("risk");
-          else if (sub === "risk" && g.dx > 45) setSub("recs");
-        },
-      }),
-    [sub],
-  );
+  const [sub, setSub] = useState<"recs" | "risk" | "paper">("recs");
+  const [paperRefresh, setPaperRefresh] = useState(0);
+  const stocksPan = useMemo(() => {
+    const order: Array<"recs" | "risk" | "paper"> = ["recs", "risk", "paper"];
+    const idx = order.indexOf(sub);
+    return PanResponder.create({
+      // Capture only non-edge horizontal drags so vertical scrolling and parent Wealth paging stay natural.
+      onMoveShouldSetPanResponderCapture: (_, g) => {
+        if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
+        return (idx < order.length - 1 && g.dx < 0) || (idx > 0 && g.dx > 0);
+      },
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_, g) => {
+        if (idx < order.length - 1 && g.dx < -45) setSub(order[idx + 1]);
+        else if (idx > 0 && g.dx > 45) setSub(order[idx - 1]);
+      },
+    });
+  }, [sub]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -285,6 +287,39 @@ export function StocksTab() {
     }
   };
 
+  const handlePaperBuy = async (item: StockRec) => {
+    const qty = Math.max(1, Math.floor(item.quantity ?? 1));
+    const entryPrice = item.latestPrice ?? item.entryPrice ?? 0;
+    const stopLoss = item.stopLoss ?? Number((entryPrice * 0.95).toFixed(2));
+    if (entryPrice <= 0) {
+      showError("Paper Buy", "No valid entry price available for this signal.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await safeJson(apiUrl("/api/stock-intelligence/paper"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "BUY",
+          symbol: item.symbol,
+          exchange: item.exchange || "NSE",
+          strategy: item.strategy || "TREND_PULLBACK",
+          quantity: qty,
+          entryPrice,
+          stopLoss,
+          targetPrice: item.targetPrice ?? null,
+        }),
+      });
+      setPaperRefresh((n) => n + 1);
+      showToast(`Paper BUY · ${item.symbol} (${qty} sh)`, "success");
+    } catch (e) {
+      showError("Paper Buy Failed", e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const tradeVal = (parseFloat(execPrice) || 0) * (parseInt(execQty, 10) || 0);
   const chargeBreakdown = calculateStockCharges(tradeVal);
 
@@ -308,40 +343,43 @@ export function StocksTab() {
           />
         }
       >
-        <View style={styles.toolbar}>
-          <View style={styles.toolbarLeft}>
-            <LiveMarketBadge isOpen={marketStatus?.isOpen} session={marketStatus?.session} />
-            <Pressable
-              disabled={busy}
-              onPress={() => void handleSyncData()}
-              style={[styles.miniBtn, { backgroundColor: colors.bgSurface }]}
-            >
-              <Text style={[styles.miniBtnText, { color: colors.accent }]}>Sync</Text>
-            </Pressable>
-            <Pressable
-              disabled={busy}
-              onPress={() => void handleRunPipeline()}
-              style={[styles.miniBtn, { backgroundColor: colors.bgSurface }]}
-            >
-              <Text style={[styles.miniBtnText, { color: colors.textPrimary }]}>Run</Text>
-            </Pressable>
+        <View style={{ gap: 10 }}>
+          <View style={styles.toolbar}>
+            <View style={styles.toolbarLeft}>
+              <LiveMarketBadge isOpen={marketStatus?.isOpen} session={marketStatus?.session} />
+              <Pressable
+                disabled={busy}
+                onPress={() => void handleSyncData()}
+                style={[styles.miniBtn, { backgroundColor: colors.bgSurface }]}
+              >
+                <Text style={[styles.miniBtnText, { color: colors.accent }]}>Sync</Text>
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                onPress={() => void handleRunPipeline()}
+                style={[styles.miniBtn, { backgroundColor: colors.bgSurface }]}
+              >
+                <Text style={[styles.miniBtnText, { color: colors.textPrimary }]}>Run</Text>
+              </Pressable>
+            </View>
           </View>
-          <View style={{ width: 146 }}>
-            <SegmentedTabs
-              compact
-              value={sub}
-              onChange={setSub}
-              tabs={[
-                { id: "recs", label: "Signals" },
-                { id: "risk", label: "Capital" },
-              ]}
-            />
-          </View>
+          <SegmentedTabs
+            compact
+            value={sub}
+            onChange={setSub}
+            tabs={[
+              { id: "recs", label: "Signals" },
+              { id: "risk", label: "Capital" },
+              { id: "paper", label: "Paper" },
+            ]}
+          />
         </View>
 
         <View {...stocksPan.panHandlers} style={{ flex: 1 }}>
           <MotionReveal key={sub} offsetY={6}>
-            {sub === "recs" ? (
+            {sub === "paper" ? (
+              <PaperPanel refreshSignal={paperRefresh} />
+            ) : sub === "recs" ? (
           recs.length === 0 ? (
             <EmptyStateCard
               icon="activity"
@@ -412,14 +450,25 @@ export function StocksTab() {
                     ) : null}
 
                     {s.type !== "HOLD" && !isExecuted ? (
-                      <Pressable
-                        onPress={() => openTradeSheet(s.type as "BUY" | "SELL", s)}
-                        style={[styles.tradeBtn, { backgroundColor: colors.ctaBg }]}
-                      >
-                        <Text style={[styles.tradeBtnText, { color: colors.ctaText }]}>
-                          Record {s.type}
-                        </Text>
-                      </Pressable>
+                      <View style={{ flexDirection: "row", gap: 8 }}>
+                        <Pressable
+                          onPress={() => openTradeSheet(s.type as "BUY" | "SELL", s)}
+                          style={[styles.tradeBtn, { backgroundColor: colors.ctaBg, flex: 1 }]}
+                        >
+                          <Text style={[styles.tradeBtnText, { color: colors.ctaText }]}>
+                            Record {s.type}
+                          </Text>
+                        </Pressable>
+                        {s.type === "BUY" ? (
+                          <Pressable
+                            disabled={busy}
+                            onPress={() => void handlePaperBuy(s)}
+                            style={[styles.tradeBtn, { backgroundColor: colors.bgElevated, paddingHorizontal: 16 }]}
+                          >
+                            <Text style={[styles.tradeBtnText, { color: colors.accent }]}>Paper</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
                     ) : null}
                   </TonalCard>
                 );

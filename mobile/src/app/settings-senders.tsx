@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -20,6 +21,14 @@ import { NorthHeader } from "../components/NorthHeader";
 import { GeminiAmbientGlow, TonalCard, useToast } from "../components/ui/NorthPrimitives";
 import { SettingsSkeleton } from "../components/ui/NorthSkeletons";
 
+type GmailStatus = {
+  connected: boolean;
+  watchActive: boolean;
+  watchExpired: boolean;
+  watchExpiration?: string | null;
+  renewalError?: string | null;
+};
+
 export default function SendersSettingsScreen() {
   const router = useRouter();
   const { colors } = useTheme();
@@ -27,17 +36,26 @@ export default function SendersSettingsScreen() {
   const { showError, showWarning } = useAlert();
 
   const [senders, setSenders] = useState<string[]>([]);
+  const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
   const [newSender, setNewSender] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [renewing, setRenewing] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch(apiUrl("/api/gmail/senders"));
-      const json = await res.json();
-      if (res.ok && Array.isArray(json?.senders)) setSenders(json.senders);
+      const [sRes, stRes] = await Promise.allSettled([
+        fetch(apiUrl("/api/gmail/senders")).then((r) => r.json()),
+        fetch(apiUrl("/api/gmail/status")).then((r) => r.json()),
+      ]);
+      if (sRes.status === "fulfilled" && Array.isArray(sRes.value?.senders)) {
+        setSenders(sRes.value.senders);
+      }
+      if (stRes.status === "fulfilled" && typeof stRes.value?.connected === "boolean") {
+        setGmailStatus(stRes.value as GmailStatus);
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -94,6 +112,37 @@ export default function SendersSettingsScreen() {
     }
   };
 
+  const handleRenewWatch = async () => {
+    setRenewing(true);
+    try {
+      const res = await fetch(apiUrl("/api/gmail/watch/renew"), { method: "POST" });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(json?.error || "Watch renewal failed");
+      showToast("Gmail watch renewed", "success");
+      void load();
+    } catch (e) {
+      showError("Renewal Failed", e instanceof Error ? e.message : String(e));
+    } finally {
+      setRenewing(false);
+    }
+  };
+
+  const statusColor = !gmailStatus?.connected
+    ? colors.neg
+    : gmailStatus.watchActive
+      ? colors.pos
+      : colors.warn;
+  const statusLabel = !gmailStatus
+    ? "Status unavailable"
+    : !gmailStatus.connected
+      ? "Not connected"
+      : gmailStatus.watchActive
+        ? "Connected · Watch active"
+        : "Connected · Watch expired";
+  const expiryText = gmailStatus?.watchExpiration
+    ? new Date(gmailStatus.watchExpiration).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+    : null;
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
       <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
@@ -117,22 +166,64 @@ export default function SendersSettingsScreen() {
           }
         >
           <TonalCard style={styles.card}>
+            <View style={styles.statusRow}>
+              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+              <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 13, fontWeight: "600", flex: 1 }}>
+                {statusLabel}
+              </Text>
+              {expiryText ? (
+                <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11 }}>
+                  until {expiryText}
+                </Text>
+              ) : null}
+            </View>
+            {gmailStatus?.renewalError ? (
+              <Text style={{ color: colors.neg, fontFamily: "Inter", fontSize: 11 }}>
+                {gmailStatus.renewalError}
+              </Text>
+            ) : null}
             <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 12, lineHeight: 18 }}>
               Authorized email addresses for bank, mutual fund, and depository alert auto-parsing.
             </Text>
-            <Pressable
-              disabled={syncing}
-              onPress={() => void handleSync()}
-              style={[styles.secBtn, { backgroundColor: colors.bgElevated }]}
-            >
-              {syncing ? (
-                <ActivityIndicator size="small" color={colors.accent} />
+            <View style={styles.actionRow}>
+              <Pressable
+                disabled={syncing}
+                onPress={() => void handleSync()}
+                style={[styles.secBtn, { backgroundColor: colors.bgElevated, flex: 1 }]}
+              >
+                {syncing ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : (
+                  <Text style={{ color: colors.accent, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>
+                    Sync Now
+                  </Text>
+                )}
+              </Pressable>
+              {gmailStatus?.connected ? (
+                <Pressable
+                  disabled={renewing}
+                  onPress={() => void handleRenewWatch()}
+                  style={[styles.secBtn, { backgroundColor: colors.bgElevated, flex: 1 }]}
+                >
+                  {renewing ? (
+                    <ActivityIndicator size="small" color={colors.textPrimary} />
+                  ) : (
+                    <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 12, fontWeight: "600" }}>
+                      Renew Watch
+                    </Text>
+                  )}
+                </Pressable>
               ) : (
-                <Text style={{ color: colors.accent, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }}>
-                  Sync Gmail Now
-                </Text>
+                <Pressable
+                  onPress={() => void Linking.openURL(apiUrl("/api/auth/google/start"))}
+                  style={[styles.secBtn, { backgroundColor: colors.ctaBg, flex: 1 }]}
+                >
+                  <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 12, fontWeight: "700" }}>
+                    Connect Gmail
+                  </Text>
+                </Pressable>
               )}
-            </Pressable>
+            </View>
           </TonalCard>
 
           <View style={styles.addRow}>
@@ -201,6 +292,9 @@ const styles = StyleSheet.create({
   loader: { flex: 1, alignItems: "center", justifyContent: "center" },
   content: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 40, gap: 14 },
   card: { padding: 18, gap: 12 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  actionRow: { flexDirection: "row", gap: 8 },
   addRow: { flexDirection: "row", gap: 8 },
   input: { flex: 1, height: 46, borderRadius: 23, paddingHorizontal: 16, fontFamily: "Inter", fontSize: 13 },
   addBtn: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },

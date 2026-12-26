@@ -73,6 +73,7 @@ export default function SettingsScreen() {
   const [averagesLoading, setAveragesLoading] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [senderCount, setSenderCount] = useState(0);
+  const [gmailStatusText, setGmailStatusText] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -87,6 +88,7 @@ export default function SettingsScreen() {
 
   // AI Memory Sheet
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [editingMem, setEditingMem] = useState<MemoryItem | null>(null);
   const [memKey, setMemKey] = useState("");
   const [memValue, setMemValue] = useState("");
   const [memTags, setMemTags] = useState("");
@@ -95,10 +97,11 @@ export default function SettingsScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [pRes, mRes, sRes] = await Promise.allSettled([
+      const [pRes, mRes, sRes, gRes] = await Promise.allSettled([
         fetch(apiUrl("/api/profile")).then((r) => r.json()),
         fetch(apiUrl("/api/ai/memory")).then((r) => r.json()),
         fetch(apiUrl("/api/gmail/senders")).then((r) => r.json()),
+        fetch(apiUrl("/api/gmail/status")).then((r) => r.json()),
       ]);
       if (pRes.status === "fulfilled" && pRes.value?.profile) {
         const p = pRes.value.profile as Profile;
@@ -127,6 +130,15 @@ export default function SettingsScreen() {
       }
       if (sRes.status === "fulfilled" && Array.isArray(sRes.value?.senders)) {
         setSenderCount(sRes.value.senders.length);
+      }
+      if (gRes.status === "fulfilled" && typeof gRes.value?.connected === "boolean") {
+        setGmailStatusText(
+          !gRes.value.connected
+            ? "Not connected"
+            : gRes.value.watchActive
+              ? "Watch active"
+              : "Watch expired",
+        );
       }
     } finally {
       setLoading(false);
@@ -183,8 +195,32 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleAddMemory = async () => {
-    if (!memKey.trim() || !memValue.trim()) {
+  const parseTagsField = (raw?: string | null): string => {
+    if (!raw) return "";
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.join(", ") : String(parsed);
+    } catch {
+      return raw;
+    }
+  };
+
+  const resetMemoryForm = () => {
+    setEditingMem(null);
+    setMemKey("");
+    setMemValue("");
+    setMemTags("");
+  };
+
+  const startEditMemory = (m: MemoryItem) => {
+    setEditingMem(m);
+    setMemKey(m.key);
+    setMemValue(m.value);
+    setMemTags(parseTagsField(m.tags));
+  };
+
+  const handleSaveMemory = async () => {
+    if (!memValue.trim() || (!editingMem && !memKey.trim())) {
       showError("Missing Fields", "Enter both a rule key and value.");
       return;
     }
@@ -194,17 +230,23 @@ export default function SettingsScreen() {
         .split(",")
         .map((t) => t.trim())
         .filter(Boolean);
-      const res = await fetch(apiUrl("/api/ai/memory"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: memKey.trim(), value: memValue.trim(), tags }),
-      });
+      const res = editingMem
+        ? await fetch(apiUrl("/api/ai/memory"), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: editingMem.id, value: memValue.trim(), tags }),
+          })
+        : await fetch(apiUrl("/api/ai/memory"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key: memKey.trim(), value: memValue.trim(), tags }),
+          });
       const payload = await res.json().catch(() => null);
-      if (!res.ok || payload?.ok === false) throw new Error(payload?.error || "Failed to add memory");
-      setMemKey("");
-      setMemValue("");
-      setMemTags("");
-      showToast("Memory saved", "success");
+      if (!res.ok || payload?.ok === false) {
+        throw new Error(payload?.error || (editingMem ? "Failed to update memory" : "Failed to add memory"));
+      }
+      resetMemoryForm();
+      showToast(editingMem ? "Memory updated" : "Memory saved", "success");
       void load();
     } catch (e) {
       showError("Error", e instanceof Error ? e.message : String(e));
@@ -276,7 +318,7 @@ export default function SettingsScreen() {
       key: "senders",
       icon: "mail",
       label: "Gmail Senders & Sync",
-      meta: `${senderCount} allowed sender${senderCount === 1 ? "" : "s"}`,
+      meta: `${senderCount} sender${senderCount === 1 ? "" : "s"}${gmailStatusText ? ` · ${gmailStatusText}` : ""}`,
       onPress: () => router.push("/settings-senders"),
     },
     {
@@ -480,16 +522,26 @@ export default function SettingsScreen() {
         visible={memoryOpen}
         title="AI Memory"
         subtitle="Persistent notes & rules used by Advisor"
-        onClose={() => setMemoryOpen(false)}
+        onClose={() => {
+          resetMemoryForm();
+          setMemoryOpen(false);
+        }}
       >
         <View style={{ gap: 14 }}>
           <View style={{ gap: 8 }}>
             <TextInput
               value={memKey}
               onChangeText={setMemKey}
+              editable={!editingMem}
               placeholder="Key (e.g. liquid_floor)"
               placeholderTextColor={colors.textMuted}
-              style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.bgElevated,
+                  color: editingMem ? colors.textMuted : colors.textPrimary,
+                },
+              ]}
             />
             <TextInput
               value={memValue}
@@ -506,19 +558,31 @@ export default function SettingsScreen() {
               placeholderTextColor={colors.textMuted}
               style={[styles.input, { backgroundColor: colors.bgElevated, color: colors.textPrimary }]}
             />
-            <Pressable
-              disabled={savingMem}
-              onPress={() => void handleAddMemory()}
-              style={[styles.primaryBtn, { backgroundColor: colors.ctaBg }]}
-            >
-              {savingMem ? (
-                <ActivityIndicator size="small" color={colors.ctaText} />
-              ) : (
-                <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
-                  Add Rule
-                </Text>
-              )}
-            </Pressable>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {editingMem ? (
+                <Pressable
+                  onPress={resetMemoryForm}
+                  style={[styles.secBtn, { backgroundColor: colors.bgElevated, paddingHorizontal: 18 }]}
+                >
+                  <Text style={{ color: colors.textSecondary, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }}>
+                    Cancel
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                disabled={savingMem}
+                onPress={() => void handleSaveMemory()}
+                style={[styles.primaryBtn, { backgroundColor: colors.ctaBg, flex: 1 }]}
+              >
+                {savingMem ? (
+                  <ActivityIndicator size="small" color={colors.ctaText} />
+                ) : (
+                  <Text style={{ color: colors.ctaText, fontFamily: "Inter", fontSize: 13, fontWeight: "700" }}>
+                    {editingMem ? "Save Changes" : "Add Rule"}
+                  </Text>
+                )}
+              </Pressable>
+            </View>
           </View>
 
           <TonalSub style={{ overflow: "hidden" }}>
@@ -537,15 +601,18 @@ export default function SettingsScreen() {
                       : null,
                   ]}
                 >
-                  <View style={{ flex: 1, minWidth: 0 }}>
+                  <Pressable onPress={() => startEditMemory(m)} style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ color: colors.textPrimary, fontFamily: "Inter", fontSize: 13, fontWeight: "600" }} numberOfLines={1}>
                       {m.name || m.key}
                     </Text>
                     <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11, marginTop: 2 }} numberOfLines={2}>
                       {m.value}
                     </Text>
-                  </View>
-                  <Pressable onPress={() => setDeleteMemTarget(m)} style={{ padding: 6 }}>
+                  </Pressable>
+                  <Pressable onPress={() => startEditMemory(m)} style={{ padding: 6 }} accessibilityLabel="Edit memory">
+                    <Feather name="edit-2" size={14} color={colors.accent} />
+                  </Pressable>
+                  <Pressable onPress={() => setDeleteMemTarget(m)} style={{ padding: 6 }} accessibilityLabel="Delete memory">
                     <Feather name="trash-2" size={15} color={colors.neg} />
                   </Pressable>
                 </View>

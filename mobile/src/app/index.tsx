@@ -422,6 +422,7 @@ export default function HomeScreen() {
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatmapPoint | null>(null);
   const [fallbackLastCycle, setFallbackLastCycle] = useState<LastCycleData | null>(null);
   const [cycleLoading, setCycleLoading] = useState(false);
+  const [monthEndForecast, setMonthEndForecast] = useState<number | null>(null);
 
   const load = useCallback(async (force = false) => {
     try {
@@ -446,6 +447,13 @@ export default function HomeScreen() {
         setCycleLoading(false);
       }
       loadQuickSignals().then(setQuickSignals).catch(() => {});
+      fetch(apiUrl("/api/prediction/monthEnd"))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          const val = json?.result?.currentBalance;
+          if (typeof val === "number" && Number.isFinite(val)) setMonthEndForecast(val);
+        })
+        .catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load dashboard");
     } finally {
@@ -679,25 +687,47 @@ export default function HomeScreen() {
 
           {/* 3-Column Metrics */}
           <MotionReveal delay={55}>
-          <TonalCard style={styles.metricsCard}>
-            <View style={styles.metricCol}>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Savings</Text>
-              <Text style={[styles.metricValue, { color: savingsRate === null ? colors.textMuted : savingsRate >= 0 ? colors.pos : colors.neg }]}>
-                {savingsRate === null ? "—" : `${savingsRate}%`}
-              </Text>
+          <TonalCard style={styles.metricsCardOuter}>
+            <View style={styles.metricsRow}>
+              <View style={styles.metricCol}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Savings</Text>
+                <Text style={[styles.metricValue, { color: savingsRate === null ? colors.textMuted : savingsRate >= 0 ? colors.pos : colors.neg }]}>
+                  {savingsRate === null ? "—" : `${savingsRate}%`}
+                </Text>
+              </View>
+              <View style={[styles.metricCol, styles.metricDivider, { borderLeftColor: colors.divider }]}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Burn / mo</Text>
+                <Text style={[styles.metricValue, { color: colors.textPrimary }]}>
+                  {burnRate === null ? "—" : formatCompactINR(burnRate, currencyCode)}
+                </Text>
+              </View>
+              <View style={[styles.metricCol, styles.metricDivider, { borderLeftColor: colors.divider }]}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Runway</Text>
+                <Text style={[styles.metricValue, { color: colors.textPrimary }]}>
+                  {runwayMonths === null ? "—" : `${runwayMonths.toFixed(1)} mo`}
+                </Text>
+              </View>
             </View>
-            <View style={[styles.metricCol, styles.metricDivider, { borderLeftColor: colors.divider }]}>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Burn / mo</Text>
-              <Text style={[styles.metricValue, { color: colors.textPrimary }]}>
-                {burnRate === null ? "—" : formatCompactINR(burnRate, currencyCode)}
-              </Text>
-            </View>
-            <View style={[styles.metricCol, styles.metricDivider, { borderLeftColor: colors.divider }]}>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Runway</Text>
-              <Text style={[styles.metricValue, { color: colors.textPrimary }]}>
-                {runwayMonths === null ? "—" : `${runwayMonths.toFixed(1)} mo`}
-              </Text>
-            </View>
+            {monthEndForecast !== null ? (
+              <View style={[styles.forecastStrip, { borderTopColor: colors.divider }]}>
+                <Text style={[styles.forecastLabel, { color: colors.textMuted }]}>Month-end forecast</Text>
+                <Text
+                  style={[
+                    styles.forecastValue,
+                    {
+                      color:
+                        typeof balance === "number"
+                          ? monthEndForecast >= balance
+                            ? colors.pos
+                            : colors.neg
+                          : colors.textPrimary,
+                    },
+                  ]}
+                >
+                  {formatCompactINR(monthEndForecast, currencyCode)}
+                </Text>
+              </View>
+            ) : null}
           </TonalCard>
           </MotionReveal>
 
@@ -1040,7 +1070,11 @@ const styles = StyleSheet.create({
   heroDigits: { fontFamily: "Inter", fontSize: 38, fontWeight: "400", letterSpacing: -1, fontVariant: ["tabular-nums"] },
   heroMetaRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 2 },
   heroMeta: { fontFamily: "Inter", fontSize: 12, fontVariant: ["tabular-nums"] },
-  metricsCard: { flexDirection: "row", paddingVertical: 14, paddingHorizontal: 14 },
+  metricsCardOuter: { overflow: "hidden" },
+  metricsRow: { flexDirection: "row", paddingVertical: 14, paddingHorizontal: 14 },
+  forecastStrip: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth },
+  forecastLabel: { fontFamily: "Inter", fontSize: 11, fontWeight: "500" },
+  forecastValue: { fontFamily: "Inter", fontSize: 12, fontWeight: "600", fontVariant: ["tabular-nums"] },
   metricCol: { flex: 1, paddingHorizontal: 6 },
   metricDivider: { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 12 },
   metricLabel: { fontFamily: "Inter", fontSize: 11 },
