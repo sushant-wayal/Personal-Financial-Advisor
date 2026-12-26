@@ -19,7 +19,7 @@ import { fetchClientLast90Stats } from "../lib/cycleStats";
 import { formatCurrencyAmount, useCurrency } from "../providers/CurrencyProvider";
 import { useUserProfile } from "../providers/UserProfileProvider";
 import { useTheme } from "../providers/ThemeProvider";
-import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
+import { NorthHeader } from "../components/NorthHeader";
 import {
   GeminiAmbientGlow,
   MotionReveal,
@@ -402,7 +402,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const { currencyCode } = useCurrency();
-  const { ownerName, setOwnerName } = useUserProfile();
+  const { setOwnerName } = useUserProfile();
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [quickSignals, setQuickSignals] = useState<QuickSignals>({
@@ -514,9 +514,6 @@ export default function HomeScreen() {
     [],
   );
 
-  const resolvedOwner = (data?.profile?.ownerName || ownerName).trim();
-  const avatarInitial = resolvedOwner ? resolvedOwner.charAt(0).toUpperCase() : "";
-
   const balance = data?.balance?.balance;
   const splitBalance = typeof balance === "number" ? formatSplitAmount(balance, currencyCode) : null;
   const rawSavingsRate = data?.savings?.currentMonthSavingsRate ?? data?.savings?.savingsRate;
@@ -568,24 +565,8 @@ export default function HomeScreen() {
       <NorthHeader
         title="North"
         subtitle={monthLabel}
-        rightAction={
-          !avatarInitial && loading ? (
-            <SkeletonBar width={36} height={36} radius={18} />
-          ) : avatarInitial ? (
-            <HeaderCircleButton
-              label="Settings"
-              onPress={() => router.push("/settings")}
-            >
-              <Text style={[styles.avatarText, { color: colors.textPrimary }]}>{avatarInitial}</Text>
-            </HeaderCircleButton>
-          ) : (
-            <HeaderCircleButton
-              icon="user"
-              label="Settings"
-              onPress={() => router.push("/settings")}
-            />
-          )
-        }
+        showProfile
+        profileLoading={loading}
       />
 
       {loading && !data ? (

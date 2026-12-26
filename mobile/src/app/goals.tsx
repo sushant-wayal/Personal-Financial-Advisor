@@ -91,6 +91,7 @@ export default function PlanScreen() {
       <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Plan"
+        showProfile
         rightAction={
           sub === "goals" ? (
             <HeaderCircleButton

@@ -1,9 +1,12 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import { useTheme } from "../providers/ThemeProvider";
 import { useAdvisorContext } from "../providers/AdvisorProvider";
+import { useUserProfile } from "../providers/UserProfileProvider";
 import { GeminiBorderRing, PressScale, SparkIcon } from "./ui/NorthPrimitives";
+import { SkeletonBar } from "./ui/NorthSkeletons";
 
 export function NorthHeader({
   title,
@@ -11,6 +14,8 @@ export function NorthHeader({
   showBack = false,
   onBack,
   showAsk = true,
+  showProfile = false,
+  profileLoading = false,
   rightAction,
 }: {
   title: string;
@@ -18,10 +23,15 @@ export function NorthHeader({
   showBack?: boolean;
   onBack?: () => void;
   showAsk?: boolean;
+  showProfile?: boolean;
+  profileLoading?: boolean;
   rightAction?: React.ReactNode;
 }) {
+  const router = useRouter();
   const { colors } = useTheme();
   const { openAdvisor } = useAdvisorContext();
+  const { ownerName } = useUserProfile();
+  const avatarInitial = ownerName.trim() ? ownerName.trim().charAt(0).toUpperCase() : "";
 
   return (
     <View style={styles.header}>
@@ -66,6 +76,24 @@ export function NorthHeader({
           </PressScale>
         ) : null}
         {rightAction}
+        {showProfile ? (
+          !avatarInitial && profileLoading ? (
+            <SkeletonBar width={36} height={36} radius={18} />
+          ) : avatarInitial ? (
+            <HeaderCircleButton
+              label="Settings"
+              onPress={() => router.push("/settings")}
+            >
+              <Text style={[styles.avatarText, { color: colors.textPrimary }]}>{avatarInitial}</Text>
+            </HeaderCircleButton>
+          ) : (
+            <HeaderCircleButton
+              icon="user"
+              label="Settings"
+              onPress={() => router.push("/settings")}
+            />
+          )
+        ) : null}
       </View>
     </View>
   );
@@ -175,5 +203,10 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
+  },
+  avatarText: {
+    fontFamily: "Inter",
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

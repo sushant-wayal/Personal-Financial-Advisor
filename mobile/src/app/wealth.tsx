@@ -42,6 +42,7 @@ export default function WealthScreen() {
       <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Wealth"
+        showProfile
         rightAction={
           sub === "networth" ? (
             <HeaderCircleButton

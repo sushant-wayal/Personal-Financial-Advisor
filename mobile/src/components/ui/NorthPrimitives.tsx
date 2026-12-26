@@ -473,6 +473,12 @@ export function SegmentedTabs<T extends string>({
 
 // ─── Swipeable Tab Pager ──────────────────────────────────────────────────────
 
+const SwipeTabLockContext = createContext<(locked: boolean) => void>(() => {});
+
+export function useSwipeTabLock() {
+  return useContext(SwipeTabLockContext);
+}
+
 export function SwipeTabPager<T extends string>({
   tabs,
   value,
@@ -489,6 +495,7 @@ export function SwipeTabPager<T extends string>({
   const scrollRef = useRef<ScrollView>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [visited, setVisited] = useState<T[]>(() => [value]);
+  const [swipeLocked, setSwipeLocked] = useState(false);
   const [prevValue, setPrevValue] = useState(value);
   const prevWidthRef = useRef(0);
   const lastOffsetIdxRef = useRef(Math.max(0, tabs.indexOf(value)));
@@ -548,51 +555,54 @@ export function SwipeTabPager<T extends string>({
   );
 
   return (
-    <View
-      style={{ flex: 1, marginHorizontal: -horizontalPadding }}
-      onLayout={(e) => {
-        const { width, height } = e.nativeEvent.layout;
-        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
-      }}
-    >
-      {size.width <= 0 ? (
-        <View style={{ flex: 1, paddingHorizontal: horizontalPadding }}>{renderTab(value)}</View>
-      ) : (
-        <ScrollView
-          ref={scrollRef}
-          horizontal
-          pagingEnabled
-          directionalLockEnabled
-          showsHorizontalScrollIndicator={false}
-          bounces={false}
-          overScrollMode="never"
-          keyboardDismissMode="on-drag"
-          scrollEventThrottle={16}
-          onScrollBeginDrag={() => {
-            programmaticRef.current = false;
-          }}
-          onScroll={(e) => {
-            if (programmaticRef.current || size.width <= 0) return;
-            const ratio = e.nativeEvent.contentOffset.x / size.width;
-            const lo = Math.max(0, Math.floor(ratio));
-            const hi = Math.min(tabs.length - 1, Math.ceil(ratio));
-            if (lo !== activeIdx) markVisited(tabs[lo]);
-            if (hi !== activeIdx) markVisited(tabs[hi]);
-          }}
-          onMomentumScrollEnd={(e) => commitOffset(e.nativeEvent.contentOffset.x)}
-          style={{ flex: 1 }}
-        >
-          {tabs.map((id) => (
-            <View
-              key={id}
-              style={{ width: size.width, height: size.height, paddingHorizontal: horizontalPadding }}
-            >
-              {visited.includes(id) || id === value ? renderTab(id) : null}
-            </View>
-          ))}
-        </ScrollView>
-      )}
-    </View>
+    <SwipeTabLockContext.Provider value={setSwipeLocked}>
+      <View
+        style={{ flex: 1, marginHorizontal: -horizontalPadding }}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+        }}
+      >
+        {size.width <= 0 ? (
+          <View style={{ flex: 1, paddingHorizontal: horizontalPadding }}>{renderTab(value)}</View>
+        ) : (
+          <ScrollView
+            ref={scrollRef}
+            horizontal
+            pagingEnabled
+            scrollEnabled={!swipeLocked}
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            bounces={false}
+            overScrollMode="never"
+            keyboardDismissMode="on-drag"
+            scrollEventThrottle={16}
+            onScrollBeginDrag={() => {
+              programmaticRef.current = false;
+            }}
+            onScroll={(e) => {
+              if (programmaticRef.current || size.width <= 0) return;
+              const ratio = e.nativeEvent.contentOffset.x / size.width;
+              const lo = Math.max(0, Math.floor(ratio));
+              const hi = Math.min(tabs.length - 1, Math.ceil(ratio));
+              if (lo !== activeIdx) markVisited(tabs[lo]);
+              if (hi !== activeIdx) markVisited(tabs[hi]);
+            }}
+            onMomentumScrollEnd={(e) => commitOffset(e.nativeEvent.contentOffset.x)}
+            style={{ flex: 1 }}
+          >
+            {tabs.map((id) => (
+              <View
+                key={id}
+                style={{ width: size.width, height: size.height, paddingHorizontal: horizontalPadding }}
+              >
+                {visited.includes(id) || id === value ? renderTab(id) : null}
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+    </SwipeTabLockContext.Provider>
   );
 }
 

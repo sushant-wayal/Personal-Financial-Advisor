@@ -198,6 +198,7 @@ export default function InsightsScreen() {
         showBack
         onBack={() => router.back()}
         showAsk={false}
+        showProfile
         rightAction={
           <HeaderCircleButton
             icon="refresh-cw"

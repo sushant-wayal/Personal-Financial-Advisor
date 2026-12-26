@@ -28,6 +28,7 @@ import {
   EmptyStateCard,
   TonalCard,
   formatCompactINR,
+  useSwipeTabLock,
   formatSplitAmount,
   useToast,
 } from "../ui/NorthPrimitives";
@@ -152,6 +153,7 @@ export function NetWorthTab() {
   const { currencyCode, currencySymbol } = useCurrency();
   const { showToast } = useToast();
   const { showError } = useAlert();
+  const setSwipeLocked = useSwipeTabLock();
 
   const [data, setData] = useState<NetWorthData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -366,7 +368,17 @@ export function NetWorthTab() {
           </View>
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsRow}
+          onTouchStart={() => setSwipeLocked(true)}
+          onTouchEnd={() => setSwipeLocked(false)}
+          onTouchCancel={() => setSwipeLocked(false)}
+          onScrollEndDrag={() => setSwipeLocked(false)}
+          onMomentumScrollEnd={() => setSwipeLocked(false)}
+        >
           {(
             [
               { id: "ALL", label: "All" },

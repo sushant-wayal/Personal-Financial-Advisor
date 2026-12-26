@@ -29,6 +29,7 @@ import {
   EmptyStateCard,
   TonalCard,
   formatCompactINR,
+  useSwipeTabLock,
   useToast,
 } from "../ui/NorthPrimitives";
 import { LedgerFooterSkeleton, LedgerSkeleton } from "../ui/NorthSkeletons";
@@ -219,6 +220,7 @@ export function LedgerTab({
   const { colors } = useTheme();
   const { currencyCode, currencySymbol } = useCurrency();
   const { showToast } = useToast();
+  const setSwipeLocked = useSwipeTabLock();
   const { showError } = useAlert();
 
   // Filter state
@@ -814,7 +816,17 @@ export function LedgerTab({
 
       {/* Active filter chips when present */}
       {hasActiveChips ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsScroll}
+          onTouchStart={() => setSwipeLocked(true)}
+          onTouchEnd={() => setSwipeLocked(false)}
+          onTouchCancel={() => setSwipeLocked(false)}
+          onScrollEndDrag={() => setSwipeLocked(false)}
+          onMomentumScrollEnd={() => setSwipeLocked(false)}
+        >
           {goalFilter ? (
             <Pressable
               onPress={() => setGoalFilter("")}

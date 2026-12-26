@@ -74,6 +74,7 @@ export default function MoneyScreen() {
       <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
       <NorthHeader
         title="Money"
+        showProfile
         rightAction={
           <HeaderCircleButton
             primary
