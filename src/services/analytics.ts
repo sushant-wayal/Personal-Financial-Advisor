@@ -15,7 +15,7 @@ const INTERNAL_TRANSFER_TYPES = new Set([
 const SELF_TRANSFER_TEXT_REGEX =
     /\b(?:self\s*transfer|own\s*account|transfer\s*to\s*self|credit\s*card\s*bill|cc\s*bill|cred\s*pay|card\s*payment)\b/i;
 
-function isInternalTransfer(
+export function isInternalTransfer(
     type?: string | null,
     transactionType?: string | null,
     merchant?: string | null,

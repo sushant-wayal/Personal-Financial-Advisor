@@ -422,7 +422,10 @@ export default function HomeScreen() {
   const [selectedHeatCell, setSelectedHeatCell] = useState<HeatmapPoint | null>(null);
   const [fallbackLastCycle, setFallbackLastCycle] = useState<LastCycleData | null>(null);
   const [cycleLoading, setCycleLoading] = useState(false);
-  const [monthEndForecast, setMonthEndForecast] = useState<number | null>(null);
+  const [monthEndForecast, setMonthEndForecast] = useState<{
+    balance: number;
+    remainingDays?: number;
+  } | null>(null);
 
   const load = useCallback(async (force = false) => {
     try {
@@ -451,7 +454,15 @@ export default function HomeScreen() {
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
           const val = json?.result?.currentBalance;
-          if (typeof val === "number" && Number.isFinite(val)) setMonthEndForecast(val);
+          if (typeof val === "number" && Number.isFinite(val)) {
+            setMonthEndForecast({
+              balance: val,
+              remainingDays:
+                typeof json?.result?.remainingDays === "number"
+                  ? json.result.remainingDays
+                  : undefined,
+            });
+          }
         })
         .catch(() => {});
     } catch (e) {
@@ -691,21 +702,26 @@ export default function HomeScreen() {
             </View>
             {monthEndForecast !== null ? (
               <View style={[styles.forecastStrip, { borderTopColor: colors.divider }]}>
-                <Text style={[styles.forecastLabel, { color: colors.textMuted }]}>Month-end forecast</Text>
+                <Text style={[styles.forecastLabel, { color: colors.textMuted }]}>
+                  Month-end forecast
+                  {typeof monthEndForecast.remainingDays === "number"
+                    ? ` · ${monthEndForecast.remainingDays}d left`
+                    : ""}
+                </Text>
                 <Text
                   style={[
                     styles.forecastValue,
                     {
                       color:
                         typeof balance === "number"
-                          ? monthEndForecast >= balance
+                          ? monthEndForecast.balance >= balance
                             ? colors.pos
                             : colors.neg
                           : colors.textPrimary,
                     },
                   ]}
                 >
-                  {formatCompactINR(monthEndForecast, currencyCode)}
+                  {formatCompactINR(monthEndForecast.balance, currencyCode)}
                 </Text>
               </View>
             ) : null}

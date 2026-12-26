@@ -1,9 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { predictMonthEndBalance } from './prediction';
-import { prisma } from '../lib/prisma';
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { predictMonthEndBalance } from "./prediction";
+import { prisma } from "../lib/prisma";
 
-// Mock prisma client
-vi.mock('../lib/prisma', () => ({
+vi.mock("../lib/prisma", () => ({
   prisma: {
     financialProfile: {
       findFirst: vi.fn(),
@@ -16,56 +15,113 @@ vi.mock('../lib/prisma', () => ({
   },
 }));
 
-describe('prediction service', () => {
+describe("prediction service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('predictMonthEndBalance', () => {
-    it('uses profile values if available', async () => {
-      (prisma.financialProfile.findFirst as any).mockResolvedValue({
-        balance: 1000,
-        monthlyIncome: 5000,
-        monthlyExpenses: 3000,
+  describe("predictMonthEndBalance", () => {
+    it("projects only remaining days of spend when salary already landed", async () => {
+      (prisma.financialProfile.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({
+        balance: 420000,
+        monthlyIncome: 150000,
+        monthlyExpenses: 120000,
       });
 
-      (prisma.transaction.findMany as any).mockResolvedValue([
-        { amount: 15000, type: 'CREDIT', transactionType: 'SALARY' },
-        { amount: 9000, type: 'DEBIT', transactionType: 'EXPENSE' },
-      ]);
+      // calculateAveragedMonthlyIncomeAndExpense() calls findMany first (90d),
+      // then predictMonthEndBalance() calls findMany for current month-to-date.
+      (prisma.transaction.findMany as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([
+          { amount: 450000, type: "CREDIT", transactionType: "SALARY" },
+          { amount: 360000, type: "DEBIT", transactionType: "EXPENSE" },
+        ])
+        .mockResolvedValueOnce([
+          { amount: 150000, type: "CREDIT", transactionType: "SALARY", category: { name: "Salary" } },
+          { amount: 80000, type: "DEBIT", transactionType: "EXPENSE", category: { name: "Food" } },
+        ]);
 
-      const result = await predictMonthEndBalance();
+      // Dec 26 of a 31-day month => 5 remaining days
+      const result = await predictMonthEndBalance(new Date(2026, 11, 26));
 
-      expect(result.monthlyIncome).toBe(5000);
-      expect(result.monthlyExpense).toBe(3000);
-      expect(result.currentBalance).toBe(3000); // 1000 + (5000 - 3000)
-      
-      // Projection should run for 6 months
+      expect(result.monthlyIncome).toBe(150000);
+      expect(result.monthlyExpense).toBe(120000);
+      expect(result.remainingDays).toBe(5);
+      expect(result.salaryAlreadyReceived).toBe(true);
+      expect(result.expectedRemainingIncome).toBe(0);
+      expect(result.expectedRemainingExpense).toBe(Math.round((120000 / 31) * 5));
+      expect(result.currentBalance).toBe(420000 - Math.round((120000 / 31) * 5));
       expect(result.projection).toHaveLength(6);
-      expect(result.projection[0].balance).toBe(5000); // 3000 + (5000 - 3000)
+      expect(result.projection[0].balance).toBe(result.currentBalance + 30000);
     });
 
-    it('estimates values from transactions if profile missing', async () => {
-      (prisma.financialProfile.findFirst as any).mockResolvedValue(null);
+    it("includes expected salary when salary has not landed yet this month", async () => {
+      (prisma.financialProfile.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({
+        balance: 300000,
+        monthlyIncome: 150000,
+        monthlyExpenses: 120000,
+      });
 
-      // Create transactions within last 30 days
-      const recentDate = new Date();
-      recentDate.setDate(recentDate.getDate() - 10);
-      
-      (prisma.transaction.findMany as any).mockResolvedValue([
-        { amount: 4000, category: { name: 'Salary' }, timestamp: recentDate },
-        { amount: -1500, category: { name: 'Food' }, timestamp: recentDate },
-        { amount: -500, category: { name: 'Utilities' }, timestamp: recentDate },
-      ]);
+      (prisma.transaction.findMany as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([
+          { amount: 450000, type: "CREDIT", transactionType: "SALARY" },
+          { amount: 360000, type: "DEBIT", transactionType: "EXPENSE" },
+        ])
+        .mockResolvedValueOnce([
+          { amount: 50000, type: "DEBIT", transactionType: "EXPENSE", category: { name: "Rent" } },
+        ]);
 
-      const result = await predictMonthEndBalance();
+      // Dec 20 => 11 remaining days, no salary yet
+      const result = await predictMonthEndBalance(new Date(2026, 11, 20));
+
+      expect(result.salaryAlreadyReceived).toBe(false);
+      expect(result.expectedRemainingIncome).toBe(150000);
+      expect(result.expectedRemainingExpense).toBe(Math.round((120000 / 31) * 11));
+      expect(result.currentBalance).toBe(300000 + 150000 - Math.round((120000 / 31) * 11));
+    });
+
+    it("equals live balance on the last day of the month", async () => {
+      (prisma.financialProfile.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({
+        balance: 420000,
+        monthlyIncome: 150000,
+        monthlyExpenses: 120000,
+      });
+
+      (prisma.transaction.findMany as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([
+          { amount: 450000, type: "CREDIT", transactionType: "SALARY" },
+          { amount: 360000, type: "DEBIT", transactionType: "EXPENSE" },
+        ])
+        .mockResolvedValueOnce([
+          { amount: 150000, type: "CREDIT", transactionType: "SALARY", category: { name: "Salary" } },
+        ]);
+
+      const result = await predictMonthEndBalance(new Date(2026, 11, 31));
+
+      expect(result.remainingDays).toBe(0);
+      expect(result.expectedRemainingIncome).toBe(0);
+      expect(result.expectedRemainingExpense).toBe(0);
+      expect(result.currentBalance).toBe(420000);
+    });
+
+    it("classifies income/expenses accurately when profile is missing and skips internal transfers", async () => {
+      (prisma.financialProfile.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+
+      (prisma.transaction.findMany as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([]) // 90d averages call
+        .mockResolvedValueOnce([
+          { amount: 1500, type: "DEBIT", transactionType: "EXPENSE", category: { name: "Food" } },
+        ]) // MTD call
+        .mockResolvedValueOnce([
+          { amount: 4000, type: "CREDIT", transactionType: "SALARY", category: { name: "Salary" } },
+          { amount: 1500, type: "DEBIT", transactionType: "EXPENSE", category: { name: "Food" } },
+          { amount: 500, type: "DEBIT", transactionType: "EXPENSE", category: { name: "Utilities" } },
+          { amount: 10000, type: "DEBIT", transactionType: "SELF_TRANSFER", merchant: "Own account" },
+        ]); // 30d fallback call
+
+      const result = await predictMonthEndBalance(new Date(2026, 11, 20));
 
       expect(result.monthlyIncome).toBe(4000);
-      // Expenses are absolute sum of all txs (since they are negative, it's 4000 - 1500 - 500, wait, the sum logic in prediction.ts uses the txs.amount directly)
-      // Ah, the logic in prediction.ts just sums all transaction amounts and takes absolute value for expense!
-      // This is a bit weird, but let's just mock it so it tests the function behavior
-      
-      expect(result.currentBalance).toBeDefined();
+      expect(result.monthlyExpense).toBe(2000);
     });
   });
 });
