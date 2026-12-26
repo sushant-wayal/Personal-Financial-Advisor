@@ -301,6 +301,7 @@ model EPFAccount {
   monthlyEmployerContribution Float
   setupDate                   DateTime?
   epfCreditDay                Int       @default(15)
+  interestCreditFrequency     String    @default("YEARLY") // YEARLY or MONTHLY
   annualInterestCreditDate    String    @default("03-31")
   accruedInterest             Float     @default(0)
   currentInterestRate         Float     @default(8.25)

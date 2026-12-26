@@ -189,8 +189,8 @@ export async function GET() {
         if (epf.length > 0) {
             sections.push("**EPF Accounts:**\n");
             sections.push(mdTable(
-                ["Balance", "Employee Contrib/mo", "Employer Contrib/mo", "Interest Rate", "Current Worth"],
-                epf.map(a => [fmt(a.currentBalance, currency), fmt(a.monthlyEmployeeContribution, currency), fmt(a.monthlyEmployerContribution, currency), `${a.currentInterestRate}%`, fmt(a.currentWorth ?? a.currentBalance, currency)])
+                ["Balance", "Employee Contrib/mo", "Employer Contrib/mo", "Interest Rate", "Interest Credit", "Accrued Interest", "Current Worth"],
+                epf.map(a => [fmt(a.currentBalance, currency), fmt(a.monthlyEmployeeContribution, currency), fmt(a.monthlyEmployerContribution, currency), `${a.currentInterestRate}%`, a.interestCreditFrequency, fmt(a.accruedInterest, currency), fmt(a.currentWorth ?? a.currentBalance, currency)])
             ));
         }
 

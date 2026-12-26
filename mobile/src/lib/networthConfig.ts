@@ -73,6 +73,8 @@ export const NETWORTH_CONFIG: Record<string, NetWorthConstructConfig> = {
       { name: "setupDate", label: "Setup Date", type: "date" },
       { name: "epfCreditDay", label: "EPF Credit Day (1-31)", type: "number", required: true },
       { name: "currentInterestRate", label: "Current Interest Rate (%)", type: "number" },
+      { name: "interestCreditFrequency", label: "Interest Credit Frequency", type: "select", options: [{ label: "Yearly", value: "YEARLY" }, { label: "Monthly", value: "MONTHLY" }], required: true, description: "Yearly accrues monthly and credits annually; Monthly credits interest every month" },
+      { name: "annualInterestCreditDate", label: "Annual Interest Credit Date (MM-DD)", type: "text", description: "Date each year when accrued interest is credited (e.g. 03-31). Used in Yearly mode." },
     ],
   },
   fDAccount: {

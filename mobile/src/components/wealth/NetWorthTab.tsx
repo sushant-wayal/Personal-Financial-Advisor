@@ -112,6 +112,19 @@ function getItemSubtitle(item: Record<string, unknown>, type: string): string {
       const price = Number(item.currentPrice || 0);
       return qty > 0 ? `${qty} shares @ ₹${price.toFixed(2)}` : "Equity holding";
     }
+    case "ePFAccount": {
+      const rate = Number(item.currentInterestRate || 0);
+      const isMonthly = String(item.interestCreditFrequency || "YEARLY").toUpperCase() === "MONTHLY";
+      const accrued = Number(item.accruedInterest || 0);
+      const parts = [
+        rate > 0 ? `${rate}% p.a.` : "EPF Account",
+        isMonthly ? "Monthly" : "Yearly",
+      ];
+      if (!isMonthly && accrued > 0) {
+        parts.push(`+₹${Math.round(accrued).toLocaleString("en-IN")} accrued`);
+      }
+      return parts.join(" · ");
+    }
     case "fDAccount":
     case "rDAccount":
       return item.annualInterestRate ? `${String(item.annualInterestRate)}% p.a.` : "Deposit";

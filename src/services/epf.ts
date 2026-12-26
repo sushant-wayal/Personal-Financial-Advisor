@@ -1,6 +1,15 @@
+import { roundTo } from "@/src/services/shared/math";
+
 /**
  * Domain service for Employee Provident Fund (EPF) calculations.
  */
+
+export type EpfInterestCreditFrequency = "YEARLY" | "MONTHLY";
+
+export const DEFAULT_EPF_INTEREST_CREDIT_FREQUENCY: EpfInterestCreditFrequency = "YEARLY";
+export const DEFAULT_EPF_ANNUAL_CREDIT_DATE = "03-31";
+
+const MM_DD_REGEX = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 export interface EpfMonthlyCreditParams {
     currentBalance: number;
@@ -16,6 +25,55 @@ export interface EpfMonthlyCreditResult {
     balanceBeforeContribution: number;
     newBalance: number;
     newAccruedInterest: number;
+}
+
+export function normalizeEpfInterestCreditFrequency(value: unknown): EpfInterestCreditFrequency {
+    if (typeof value === "string" && value.trim().toUpperCase() === "MONTHLY") {
+        return "MONTHLY";
+    }
+    return DEFAULT_EPF_INTEREST_CREDIT_FREQUENCY;
+}
+
+export function isValidAnnualInterestCreditDate(value: unknown): value is string {
+    if (typeof value !== "string" || !MM_DD_REGEX.test(value)) {
+        return false;
+    }
+    const [mm, dd] = value.split("-").map(Number);
+    // Validate against a leap year so 02-29 is accepted while 02-30 / 04-31 are rejected.
+    const check = new Date(Date.UTC(2024, mm - 1, dd));
+    return check.getUTCMonth() === mm - 1 && check.getUTCDate() === dd;
+}
+
+export function isAnnualCreditDateMatch(
+    annualInterestCreditDate: string | null | undefined,
+    year: number,
+    monthIndex: number,
+    day: number
+): boolean {
+    const raw = isValidAnnualInterestCreditDate(annualInterestCreditDate)
+        ? annualInterestCreditDate
+        : DEFAULT_EPF_ANNUAL_CREDIT_DATE;
+    const [targetMonth, targetDay] = raw.split("-").map(Number);
+    if (monthIndex + 1 !== targetMonth) {
+        return false;
+    }
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    return day === Math.min(targetDay, daysInMonth);
+}
+
+export function validateEpfAccountInput(data: Record<string, unknown>): string | null {
+    if (data.interestCreditFrequency !== undefined) {
+        const raw = typeof data.interestCreditFrequency === "string"
+            ? data.interestCreditFrequency.trim().toUpperCase()
+            : "";
+        if (raw !== "YEARLY" && raw !== "MONTHLY") {
+            return "interestCreditFrequency must be YEARLY or MONTHLY";
+        }
+    }
+    if (data.annualInterestCreditDate !== undefined && !isValidAnnualInterestCreditDate(data.annualInterestCreditDate)) {
+        return "annualInterestCreditDate must be a valid MM-DD date (e.g. 03-31)";
+    }
+    return null;
 }
 
 /**
@@ -38,8 +96,7 @@ export function calculateMonthlyEpfInterest(
     }
 
     const monthlyRate = (annualInterestRate / 100) / 12;
-    const monthlyInterest = balanceBeforeContribution * monthlyRate;
-    return Math.round(monthlyInterest * 100) / 100;
+    return roundTo(balanceBeforeContribution * monthlyRate);
 }
 
 /**
@@ -75,7 +132,7 @@ export function processEpfMonthlyCredit(params: EpfMonthlyCreditParams): EpfMont
         monthlyInterest,
         totalContribution,
         balanceBeforeContribution,
-        newBalance: Math.round(balance * 100) / 100,
+        newBalance: roundTo(balance),
         newAccruedInterest: 0,
     };
 }

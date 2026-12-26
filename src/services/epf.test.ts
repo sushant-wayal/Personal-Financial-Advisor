@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { calculateMonthlyEpfInterest, processEpfMonthlyCredit } from "./epf";
+import {
+    calculateMonthlyEpfInterest,
+    isAnnualCreditDateMatch,
+    isValidAnnualInterestCreditDate,
+    normalizeEpfInterestCreditFrequency,
+    processEpfMonthlyCredit,
+    validateEpfAccountInput,
+} from "./epf";
 
 describe("EPF Interest and Monthly Credit Service", () => {
     describe("calculateMonthlyEpfInterest", () => {
@@ -86,6 +93,44 @@ describe("EPF Interest and Monthly Credit Service", () => {
             expect(result.monthlyInterest).toBe(343.75);
             expect(result.totalContribution).toBe(0);
             expect(result.newBalance).toBe(50343.75);
+        });
+    });
+
+    describe("EPF frequency & annual credit date helpers", () => {
+        it("defaults unknown frequency values to YEARLY and normalizes MONTHLY", () => {
+            expect(normalizeEpfInterestCreditFrequency(undefined)).toBe("YEARLY");
+            expect(normalizeEpfInterestCreditFrequency("")).toBe("YEARLY");
+            expect(normalizeEpfInterestCreditFrequency("invalid")).toBe("YEARLY");
+            expect(normalizeEpfInterestCreditFrequency("YEARLY")).toBe("YEARLY");
+            expect(normalizeEpfInterestCreditFrequency("monthly")).toBe("MONTHLY");
+            expect(normalizeEpfInterestCreditFrequency(" MONTHLY ")).toBe("MONTHLY");
+        });
+
+        it("validates MM-DD annual credit dates including leap day", () => {
+            expect(isValidAnnualInterestCreditDate("03-31")).toBe(true);
+            expect(isValidAnnualInterestCreditDate("02-29")).toBe(true);
+            expect(isValidAnnualInterestCreditDate("02-30")).toBe(false);
+            expect(isValidAnnualInterestCreditDate("04-31")).toBe(false);
+            expect(isValidAnnualInterestCreditDate("13-01")).toBe(false);
+            expect(isValidAnnualInterestCreditDate("3-31")).toBe(false);
+            expect(isValidAnnualInterestCreditDate(null)).toBe(false);
+        });
+
+        it("matches annual credit date and clamps Feb 29 on non-leap years", () => {
+            expect(isAnnualCreditDateMatch("03-31", 2026, 2, 31)).toBe(true);
+            expect(isAnnualCreditDateMatch("03-31", 2026, 2, 30)).toBe(false);
+            expect(isAnnualCreditDateMatch("02-29", 2025, 1, 28)).toBe(true);
+            expect(isAnnualCreditDateMatch("02-29", 2024, 1, 29)).toBe(true);
+            expect(isAnnualCreditDateMatch("02-29", 2024, 1, 28)).toBe(false);
+            expect(isAnnualCreditDateMatch(undefined, 2026, 2, 31)).toBe(true);
+        });
+
+        it("validates EPF account input fields", () => {
+            expect(validateEpfAccountInput({})).toBeNull();
+            expect(validateEpfAccountInput({ interestCreditFrequency: "YEARLY", annualInterestCreditDate: "03-31" })).toBeNull();
+            expect(validateEpfAccountInput({ interestCreditFrequency: "monthly" })).toBeNull();
+            expect(validateEpfAccountInput({ interestCreditFrequency: "QUARTERLY" })).toMatch(/YEARLY or MONTHLY/);
+            expect(validateEpfAccountInput({ annualInterestCreditDate: "04-31" })).toMatch(/MM-DD/);
         });
     });
 });

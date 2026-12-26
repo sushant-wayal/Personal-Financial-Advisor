@@ -36,7 +36,11 @@ export default function NetWorthFormScreen() {
   const id = params.id;
   const config = NETWORTH_CONFIG[type];
 
-  const [form, setForm] = useState<Record<string, unknown>>({});
+  const [form, setForm] = useState<Record<string, unknown>>(() =>
+    !id && type === "ePFAccount"
+      ? { interestCreditFrequency: "YEARLY", annualInterestCreditDate: "03-31" }
+      : {},
+  );
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [datePickerField, setDatePickerField] = useState<string | null>(null);
@@ -53,6 +57,9 @@ export default function NetWorthFormScreen() {
         if (!item) return;
 
         const initForm: Record<string, unknown> = { ...item };
+        if (type === "ePFAccount" && !initForm.interestCreditFrequency) {
+          initForm.interestCreditFrequency = "YEARLY";
+        }
         for (const f of config.fields) {
           if (f.type === "date" && initForm[f.name]) {
             const raw = String(initForm[f.name]);
@@ -89,8 +96,14 @@ export default function NetWorthFormScreen() {
   const handleSave = async () => {
     setSaving(true);
     try {
+      const isFieldHidden = (field: FieldConfig) =>
+        type === "ePFAccount" &&
+        field.name === "annualInterestCreditDate" &&
+        form.interestCreditFrequency === "MONTHLY";
+
       const payload: Record<string, unknown> = {};
       for (const field of config.fields) {
+        if (isFieldHidden(field)) continue;
         const raw = form[field.name];
         if (raw === undefined || raw === null || raw === "") {
           if (field.required) {
@@ -98,6 +111,24 @@ export default function NetWorthFormScreen() {
             setSaving(false);
             return;
           }
+          continue;
+        }
+        if (field.name === "annualInterestCreditDate") {
+          const str = String(raw).trim();
+          const match = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.exec(str);
+          const valid = match
+            ? (() => {
+                const [mm, dd] = str.split("-").map(Number);
+                const d = new Date(Date.UTC(2024, mm - 1, dd));
+                return d.getUTCMonth() === mm - 1 && d.getUTCDate() === dd;
+              })()
+            : false;
+          if (!valid) {
+            showWarning("Invalid Date", "Use MM-DD format, e.g. 03-31.");
+            setSaving(false);
+            return;
+          }
+          payload[field.name] = str;
           continue;
         }
         if (field.type === "number") {
@@ -261,6 +292,15 @@ export default function NetWorthFormScreen() {
     );
   };
 
+  const visibleFields = config.fields.filter(
+    (field) =>
+      !(
+        type === "ePFAccount" &&
+        field.name === "annualInterestCreditDate" &&
+        form.interestCreditFrequency === "MONTHLY"
+      ),
+  );
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bgCanvas }]} edges={["top"]}>
       <GeminiAmbientGlow intensity="hero" style={{ height: 400 }} />
@@ -278,7 +318,7 @@ export default function NetWorthFormScreen() {
         enableOnAndroid
         extraScrollHeight={24}
       >
-        <TonalCard style={styles.formCard}>{config.fields.map(renderField)}</TonalCard>
+        <TonalCard style={styles.formCard}>{visibleFields.map(renderField)}</TonalCard>
 
         <Pressable
           disabled={saving}

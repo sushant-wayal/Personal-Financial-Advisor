@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/src/lib/prisma';
-import { calculateMonthlyEpfInterest } from '@/src/services/epf';
+import {
+    calculateMonthlyEpfInterest,
+    isAnnualCreditDateMatch,
+    normalizeEpfInterestCreditFrequency,
+} from '@/src/services/epf';
+import { roundTo } from '@/src/services/shared/math';
 
 export const maxDuration = 300;
 
@@ -32,46 +37,72 @@ export async function GET(request: Request) {
             let newInterestRate = account.currentInterestRate;
             let newFetchDate = account.lastInterestRateFetchDate;
 
-            // Fold any legacy accrued interest from previous annual model into the balance
-            if (newAccruedInterest > 0) {
-                newBalance += newAccruedInterest;
+            const frequency = normalizeEpfInterestCreditFrequency(account.interestCreditFrequency);
+
+            // In MONTHLY mode, fold any accrued interest from YEARLY mode into the balance
+            if (frequency === 'MONTHLY' && newAccruedInterest > 0) {
+                newBalance = roundTo(newBalance + newAccruedInterest);
                 newAccruedInterest = 0;
             }
 
             const daysInMonth = new Date(year, month + 1, 0).getDate();
-            const effectiveCreditDay = Math.min(account.epfCreditDay, daysInMonth);
+            const effectiveCreditDay = Math.min(Math.max(1, account.epfCreditDay), daysInMonth);
 
             // --- Monthly Processing on Credit Day ---
             if (date === effectiveCreditDay) {
-                // 1. Monthly Interest Credit (credited based on balance BEFORE that month's contribution credit)
+                // Check both MONTHLY and YEARLY keys so switching modes mid-month cannot double-count interest
                 const interestKey = `cron:epf:interest:${account.id}:${year}-${month + 1}`;
-                const alreadyInterestCredited = await prisma.aIMemory.findFirst({ where: { key: interestKey } });
-                if (!alreadyInterestCredited) {
+                const accrualKey = `cron:epf:accrual:${account.id}:${year}-${month + 1}`;
+                const alreadyInterestProcessed = await prisma.aIMemory.findFirst({
+                    where: { key: { in: [interestKey, accrualKey] } },
+                });
+                if (!alreadyInterestProcessed) {
                     const monthlyInterest = calculateMonthlyEpfInterest(newBalance, newInterestRate);
-                    newBalance += monthlyInterest;
-                    await prisma.aIMemory.create({
-                        data: {
-                            key: interestKey,
-                            name: "EPF Monthly Interest Credit",
-                            value: JSON.stringify({
-                                monthlyInterest,
-                                balanceBeforeInterest: newBalance - monthlyInterest,
-                                rate: newInterestRate,
-                                date: now.toISOString(),
-                            }),
-                        },
-                    });
-                    console.info(`[cron-epf] Credited monthly interest for account ${account.id}: ${monthlyInterest}. Balance before contribution: ${newBalance}`);
+                    if (frequency === 'MONTHLY') {
+                        const balanceBeforeInterest = newBalance;
+                        newBalance = roundTo(newBalance + monthlyInterest);
+                        await prisma.aIMemory.create({
+                            data: {
+                                key: interestKey,
+                                name: "EPF Monthly Interest Credit",
+                                value: JSON.stringify({
+                                    monthlyInterest,
+                                    balanceBeforeInterest,
+                                    rate: newInterestRate,
+                                    date: now.toISOString(),
+                                }),
+                            },
+                        });
+                        console.info(`[cron-epf] Credited monthly interest for account ${account.id}: ${monthlyInterest}. Balance before contribution: ${newBalance}`);
+                    } else {
+                        newAccruedInterest = roundTo(newAccruedInterest + monthlyInterest);
+                        await prisma.aIMemory.create({
+                            data: {
+                                key: accrualKey,
+                                name: "EPF Monthly Interest Accrual (Yearly Credit)",
+                                value: JSON.stringify({
+                                    monthlyInterest,
+                                    balanceBeforeInterest: newBalance,
+                                    totalAccrued: newAccruedInterest,
+                                    rate: newInterestRate,
+                                    date: now.toISOString(),
+                                }),
+                            },
+                        });
+                        console.info(`[cron-epf] Accrued monthly interest for account ${account.id}: ${monthlyInterest}. Total accrued: ${newAccruedInterest}`);
+                    }
                 } else {
-                    console.info(`[cron-epf] Monthly interest for account ${account.id} already credited for ${year}-${month + 1}`);
+                    console.info(`[cron-epf] Monthly interest for account ${account.id} already processed for ${year}-${month + 1}`);
                 }
 
                 // 2. Monthly Contribution Credit
                 const contribKey = `cron:epf:contrib:${account.id}:${year}-${month + 1}`;
                 const alreadyCredited = await prisma.aIMemory.findFirst({ where: { key: contribKey } });
                 if (!alreadyCredited) {
-                    const totalContribution = account.monthlyEmployeeContribution + account.monthlyEmployerContribution;
-                    newBalance += totalContribution;
+                    const totalContribution =
+                        Math.max(0, account.monthlyEmployeeContribution) +
+                        Math.max(0, account.monthlyEmployerContribution);
+                    newBalance = roundTo(newBalance + totalContribution);
                     await prisma.aIMemory.create({
                         data: {
                             key: contribKey,
@@ -82,6 +113,29 @@ export async function GET(request: Request) {
                     console.info(`[cron-epf] Credited monthly contribution for account ${account.id}. New Balance: ${newBalance}`);
                 } else {
                     console.info(`[cron-epf] Monthly contribution for account ${account.id} already credited for ${year}-${month + 1}`);
+                }
+            }
+
+            // --- Annual Interest Compounding (YEARLY mode only, after same-day accrual) ---
+            if (frequency === 'YEARLY' && isAnnualCreditDateMatch(account.annualInterestCreditDate, year, month, date)) {
+                const compoundKey = `cron:epf:compounding:${account.id}:${year}`;
+                const alreadyCompounded = await prisma.aIMemory.findFirst({ where: { key: compoundKey } });
+                if (!alreadyCompounded) {
+                    const compoundedInterest = Number.isFinite(newAccruedInterest) && newAccruedInterest > 0
+                        ? roundTo(newAccruedInterest)
+                        : 0;
+                    newBalance = roundTo(newBalance + compoundedInterest);
+                    await prisma.aIMemory.create({
+                        data: {
+                            key: compoundKey,
+                            name: "EPF Annual Compounding Check",
+                            value: JSON.stringify({ compoundedInterest, date: now.toISOString() }),
+                        },
+                    });
+                    console.info(`[cron-epf] Annual compounding for account ${account.id}. Added ${compoundedInterest} to balance. New Balance: ${newBalance}`);
+                    newAccruedInterest = 0;
+                } else {
+                    console.info(`[cron-epf] Annual compounding for account ${account.id} already performed for FY ending ${year}`);
                 }
             }
 

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/src/lib/prisma";
+import { validateEpfAccountInput } from "@/src/services/epf";
 
 const ALLOWED_TYPES = [
     "pPFAccount",
@@ -42,6 +43,16 @@ export async function POST(
         }
 
         const data = await req.json();
+
+        if (type === "ePFAccount") {
+            const epfError = validateEpfAccountInput(data);
+            if (epfError) {
+                return NextResponse.json({ error: epfError }, { status: 400 });
+            }
+            if (typeof data.interestCreditFrequency === "string") {
+                data.interestCreditFrequency = data.interestCreditFrequency.trim().toUpperCase();
+            }
+        }
 
         if ((type === "pPFAccount" || type === "ePFAccount") && data.currentBalance !== undefined && data.currentWorth === undefined) {
             data.currentWorth = data.currentBalance;

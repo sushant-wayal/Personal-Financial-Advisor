@@ -102,4 +102,47 @@ describe("Networth EPF API routes", () => {
             data: { ...payload, currentWorth: 125000 },
         });
     });
+
+    it("normalizes valid interestCreditFrequency and rejects invalid values", async () => {
+        const validPayload = {
+            currentBalance: 100000,
+            monthlyEmployeeContribution: 5000,
+            monthlyEmployerContribution: 5000,
+            epfCreditDay: 15,
+            interestCreditFrequency: "monthly",
+            annualInterestCreditDate: "03-31",
+        };
+        mockPrisma.ePFAccount.create.mockResolvedValueOnce({ id: "epf_2", ...validPayload, interestCreditFrequency: "MONTHLY", currentWorth: 100000 });
+
+        const okRes = await POST(
+            new NextRequest("http://localhost/api/networth/ePFAccount", {
+                method: "POST",
+                body: JSON.stringify(validPayload),
+            }),
+            { params: Promise.resolve({ type: "ePFAccount" }) },
+        );
+        expect(okRes.status).toBe(200);
+        expect(mockPrisma.ePFAccount.create).toHaveBeenCalledWith({
+            data: { ...validPayload, interestCreditFrequency: "MONTHLY", currentWorth: 100000 },
+        });
+
+        const badFreqRes = await PUT(
+            new NextRequest("http://localhost/api/networth/ePFAccount/epf_1", {
+                method: "PUT",
+                body: JSON.stringify({ interestCreditFrequency: "QUARTERLY" }),
+            }),
+            { params: Promise.resolve({ type: "ePFAccount", id: "epf_1" }) },
+        );
+        expect(badFreqRes.status).toBe(400);
+        expect(mockPrisma.ePFAccount.update).not.toHaveBeenCalled();
+
+        const badDateRes = await POST(
+            new NextRequest("http://localhost/api/networth/ePFAccount", {
+                method: "POST",
+                body: JSON.stringify({ annualInterestCreditDate: "02-30" }),
+            }),
+            { params: Promise.resolve({ type: "ePFAccount" }) },
+        );
+        expect(badDateRes.status).toBe(400);
+    });
 });
