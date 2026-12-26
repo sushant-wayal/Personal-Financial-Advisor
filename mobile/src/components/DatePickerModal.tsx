@@ -61,6 +61,7 @@ export function DatePickerModal({
   withTime = false,
   initialHour = "12",
   initialMinute = "00",
+  hideYear = false,
 }: {
   visible: boolean;
   initialDate?: string | null;
@@ -71,6 +72,7 @@ export function DatePickerModal({
   withTime?: boolean;
   initialHour?: string;
   initialMinute?: string;
+  hideYear?: boolean;
 }) {
   const { colors, isDark } = useTheme();
   const todayKey = toDateKey(new Date());
@@ -226,7 +228,14 @@ export function DatePickerModal({
               <View>
                 <Text style={[styles.summaryLabel, { color: colors.textMuted }]}>SELECTED DATE</Text>
                 <Text style={[styles.summaryValue, { color: colors.textPrimary }]}>
-                  {fullDateLabel(dateDraft)}
+                  {hideYear
+                    ? (() => {
+                        const d = parseDateKey(dateDraft);
+                        return d
+                          ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(d)
+                          : "Select date";
+                      })()
+                    : fullDateLabel(dateDraft)}
                 </Text>
               </View>
               {withTime ? (
@@ -254,11 +263,13 @@ export function DatePickerModal({
                     {monthTitle(dateMonth)}
                   </Text>
                 </Pressable>
-                <Pressable onPress={() => setViewMode(viewMode === "year" ? "calendar" : "year")}>
-                  <Text style={[styles.navCenterText, { color: colors.accent }]}>
-                    {dateMonth.getFullYear()}
-                  </Text>
-                </Pressable>
+                {!hideYear ? (
+                  <Pressable onPress={() => setViewMode(viewMode === "year" ? "calendar" : "year")}>
+                    <Text style={[styles.navCenterText, { color: colors.accent }]}>
+                      {dateMonth.getFullYear()}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
               <Pressable
                 onPress={() => setDateMonth((c) => new Date(c.getFullYear(), c.getMonth() + 1, 1))}

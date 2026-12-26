@@ -17,7 +17,7 @@ import {
   fetchNetWorth,
   updateNetWorth,
 } from "../../lib/networthApi";
-import { DatePickerModal, fullDateLabel } from "../../components/DatePickerModal";
+import { DatePickerModal, fullDateLabel, parseDateKey } from "../../components/DatePickerModal";
 import { ConfirmModal } from "../../components/ConfirmModal";
 import { formatIndianAmountInput, parseIndianAmountInput } from "../../providers/CurrencyProvider";
 import { useTheme } from "../../providers/ThemeProvider";
@@ -61,7 +61,7 @@ export default function NetWorthFormScreen() {
           initForm.interestCreditFrequency = "YEARLY";
         }
         for (const f of config.fields) {
-          if (f.type === "date" && initForm[f.name]) {
+          if (f.type === "date" && f.name !== "annualInterestCreditDate" && initForm[f.name]) {
             const raw = String(initForm[f.name]);
             initForm[f.name] = /^\d{4}-\d{2}-\d{2}/.test(raw)
               ? raw.slice(0, 10)
@@ -238,6 +238,17 @@ export default function NetWorthFormScreen() {
     }
 
     if (field.type === "date") {
+      const displayDate =
+        field.name === "annualInterestCreditDate" && val
+          ? (() => {
+              const parsed = parseDateKey(`${new Date().getFullYear()}-${String(val)}`);
+              return parsed
+                ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(parsed)
+                : String(val);
+            })()
+          : val
+            ? fullDateLabel(String(val))
+            : "Select date";
       return (
         <View key={field.name} style={styles.fieldBlock}>
           <Text style={[styles.label, { color: colors.textSecondary }]}>
@@ -252,7 +263,7 @@ export default function NetWorthFormScreen() {
             style={[styles.input, { backgroundColor: colors.bgElevated, justifyContent: "center" }]}
           >
             <Text style={{ color: val ? colors.textPrimary : colors.textMuted, fontFamily: "Inter", fontSize: 14 }}>
-              {val ? fullDateLabel(String(val)) : "Select date"}
+              {displayDate}
             </Text>
           </Pressable>
         </View>
@@ -348,10 +359,22 @@ export default function NetWorthFormScreen() {
 
       <DatePickerModal
         visible={Boolean(datePickerField)}
-        initialDate={datePickerField && form[datePickerField] ? String(form[datePickerField]) : undefined}
+        hideYear={datePickerField === "annualInterestCreditDate"}
+        initialDate={
+          datePickerField && form[datePickerField]
+            ? datePickerField === "annualInterestCreditDate"
+              ? `${new Date().getFullYear()}-${String(form[datePickerField])}`
+              : String(form[datePickerField])
+            : undefined
+        }
         onClose={() => setDatePickerField(null)}
         onSelect={(dateKey) => {
-          if (datePickerField) handleChange(datePickerField, dateKey);
+          if (datePickerField) {
+            handleChange(
+              datePickerField,
+              datePickerField === "annualInterestCreditDate" ? dateKey.slice(5) : dateKey,
+            );
+          }
           setDatePickerField(null);
         }}
       />
