@@ -2,6 +2,7 @@ import { withGmailAuth, fetchGmailMessage, extractEmailBody, searchGmailMessages
 import { prisma } from "../lib/prisma";
 import { parseDepositoryEmail } from "./depository-parser";
 import { resolveMutualFundByIsin } from "./amfi-service";
+import { notifyDepositorySync } from "./proactiveIntelligence/evaluators";
 
 export interface IngestDepositoryAlertInput {
     messageId?: string;
@@ -160,6 +161,15 @@ export async function ingestMutualFundDepositoryAlert(input: IngestDepositoryAle
                 }
             }
         }
+        if (result.createdCount > 0 || result.updatedCount > 0) {
+            const syncItems = result.funds
+                .filter((f) => f.action !== "SKIPPED")
+                .map((f) => ({ label: f.schemeName, action: f.action, units: f.units }));
+            await notifyDepositorySync({ kind: "MUTUAL_FUND", items: syncItems }).catch((err) => {
+                console.warn("[mf-webhook] sync notification notice:", err);
+            });
+        }
+
         return result;
     }
 
@@ -206,6 +216,15 @@ export async function ingestMutualFundDepositoryAlert(input: IngestDepositoryAle
                 break;
             }
         }
+    }
+
+    if (result.updatedCount > 0) {
+        const syncItems = result.funds
+            .filter((f) => f.action !== "SKIPPED")
+            .map((f) => ({ label: f.schemeName, action: f.action, units: f.units }));
+        await notifyDepositorySync({ kind: "MUTUAL_FUND", items: syncItems }).catch((err) => {
+            console.warn("[mf-webhook] sync notification notice:", err);
+        });
     }
 
     return result;

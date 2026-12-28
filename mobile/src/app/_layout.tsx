@@ -1,8 +1,9 @@
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NavigationBar from "expo-navigation-bar";
-import { useCallback, useEffect, useState } from "react";
+import * as Notifications from "expo-notifications";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as Font from "expo-font";
 import { AppState, Platform, View } from "react-native";
 import MaterialSymbolsOutlined from "../../assets/fonts/MaterialSymbolsOutlined.ttf";
@@ -14,13 +15,13 @@ import AdvisorOverlay from "../components/advisor/AdvisorOverlay";
 import { AdvisorProvider } from "../providers/AdvisorProvider";
 import { AlertProvider } from "../providers/AlertProvider";
 import { ThemeProvider, useTheme } from "../providers/ThemeProvider";
-import { ToastProvider } from "../components/ui/NorthPrimitives";
+import { ToastProvider, useToast } from "../components/ui/NorthPrimitives";
 import { AppBootstrapSkeleton } from "../components/LoadingSkeleton";
 import { CurrencyProvider, DEFAULT_CURRENCY_CODE, normalizeCurrencyCode } from "../providers/CurrencyProvider";
 import { UserProfileProvider } from "../providers/UserProfileProvider";
 import { apiGet } from "../lib/apiClient";
 import { fetchCachedValue } from "../lib/clientCache";
-import { registerForPushNotificationsAsync } from "../lib/pushNotifications";
+import { handleNotificationResponse, registerForPushNotificationsAsync } from "../lib/pushNotifications";
 
 type ProfilePayload = {
   profile?: {
@@ -53,14 +54,35 @@ async function fetchProfile(force = false) {
 }
 
 function AppShell() {
+  const router = useRouter();
+  const { showToast } = useToast();
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const handledResponseIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (Platform.OS === "android") {
       void NavigationBar.setButtonStyleAsync(isDark ? "light" : "dark").catch(() => {});
     }
   }, [isDark]);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    const navigate = (target: { pathname: string; params?: Record<string, string> }) => {
+      router.push(target as Parameters<typeof router.push>[0]);
+    };
+    const processResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const key = `${response.notification.request.identifier}:${response.actionIdentifier}`;
+      if (handledResponseIds.current.has(key)) return;
+      handledResponseIds.current.add(key);
+      void handleNotificationResponse(response, navigate, (msg, tone) => showToast(msg, tone));
+    };
+
+    void Notifications.getLastNotificationResponseAsync().then(processResponse).catch(() => {});
+    const sub = Notifications.addNotificationResponseReceivedListener(processResponse);
+    return () => sub.remove();
+  }, [router, showToast]);
 
   return (
     <>

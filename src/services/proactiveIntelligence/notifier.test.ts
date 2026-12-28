@@ -61,7 +61,8 @@ describe("proactiveIntelligence notifier", () => {
     const delivered = await dispatchDirectNotification({
       title: "Test",
       body: "Body",
-      route: "/stock-intelligence",
+      route: "/wealth?sub=stocks&tab=recs",
+      categoryId: "STOCK_SIGNAL",
     });
 
     expect(delivered).toBe(true);
@@ -73,6 +74,11 @@ describe("proactiveIntelligence notifier", () => {
         to: "ExponentPushToken[VALID]",
         channelId: "default",
         priority: "high",
+        categoryId: "STOCK_SIGNAL",
+        data: expect.objectContaining({
+          route: "/wealth?sub=stocks&tab=recs",
+          categoryId: "STOCK_SIGNAL",
+        }),
       }),
       expect.any(Object),
     );

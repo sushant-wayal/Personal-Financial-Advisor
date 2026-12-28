@@ -74,11 +74,16 @@ async function sendExpoPushNotification(payload: DirectNotificationPayload): Pro
         {
           to: pushToken,
           sound: "default",
-          channelId: "default",
+          channelId: payload.channelId ?? "default",
           priority: "high",
           title: payload.title,
           body: payload.body,
-          data: { route: payload.route, ...payload.metadata },
+          ...(payload.categoryId ? { categoryId: payload.categoryId } : {}),
+          data: {
+            route: payload.route,
+            ...(payload.categoryId ? { categoryId: payload.categoryId } : {}),
+            ...payload.metadata,
+          },
         },
         {
           headers: {
@@ -193,11 +198,13 @@ export async function notifyStockSignalsIfNew(params: {
   const delivered = await dispatchDirectNotification({
     title: content.title,
     body: content.body,
-    route: "/stock-intelligence",
+    route: "/wealth?sub=stocks&tab=recs",
+    categoryId: "STOCK_SIGNAL",
     metadata: {
       sessionDate: params.sessionDate,
       stockBuyCount: stockBuys.length,
       stockSellCount: stockSells.length,
+      symbols: [...stockBuys.map((b) => b.symbol), ...stockSells.map((s) => s.symbol)],
     },
   });
 
@@ -235,12 +242,33 @@ export async function notifyMonthlySuggestionIfNew(suggestion: {
       mfAmount > 0
         ? `Monthly surplus provisioned: ₹${mfAmtStr} for Mutual Funds and ₹${stockCreditStr} Stock Credit for this cycle.`
         : `Monthly stock credit provisioned: ₹${stockCreditStr} available for this cycle.`,
-    route: "/investments",
+    route: "/wealth?sub=cycle",
+    categoryId: "MONTHLY_PLAN",
     metadata: { suggestionId: suggestion.id },
   });
 
   if (delivered) {
     await setMemoryValue(LAST_SUGGESTION_ID_KEY, suggestion.id);
+  }
+  return delivered;
+}
+
+/**
+ * Deduplicated notification helper backed by AIMemory (no extra DB table).
+ * Only records the signature when at least one channel succeeds.
+ */
+export async function notifyOnceByKey(
+  memoryKey: string,
+  signature: string,
+  payload: DirectNotificationPayload,
+): Promise<boolean> {
+  const last = await getMemoryValue(memoryKey);
+  if (last === signature) {
+    return false;
+  }
+  const delivered = await dispatchDirectNotification(payload);
+  if (delivered) {
+    await setMemoryValue(memoryKey, signature);
   }
   return delivered;
 }

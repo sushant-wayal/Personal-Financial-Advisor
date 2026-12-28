@@ -121,13 +121,18 @@ async function safeJson(url: string, options?: RequestInit) {
   return data;
 }
 
-export function StocksTab() {
+export function StocksTab({ initialSub }: { initialSub?: "recs" | "risk" | "paper" } = {}) {
   const { colors } = useTheme();
   const { currencyCode } = useCurrency();
   const { showToast } = useToast();
   const { showError, showSuccess } = useAlert();
 
-  const [sub, setSub] = useState<"recs" | "risk" | "paper">("recs");
+  const [sub, setSub] = useState<"recs" | "risk" | "paper">(initialSub ?? "recs");
+  const [prevInitialSub, setPrevInitialSub] = useState(initialSub);
+  if (initialSub !== prevInitialSub) {
+    setPrevInitialSub(initialSub);
+    if (initialSub) setSub(initialSub);
+  }
   const [paperRefresh, setPaperRefresh] = useState(0);
   const stocksPan = useMemo(() => {
     const order: Array<"recs" | "risk" | "paper"> = ["recs", "risk", "paper"];

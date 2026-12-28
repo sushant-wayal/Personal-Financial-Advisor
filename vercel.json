@@ -74,7 +74,7 @@
     },
     {
       "path": "/api/cron/proactive-intelligence",
-      "schedule": "0 11 * * 1-5"
+      "schedule": "0 11 * * *"
     }
   ]
 }

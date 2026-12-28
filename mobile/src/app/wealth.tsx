@@ -16,7 +16,7 @@ const WEALTH_TABS: ReadonlyArray<WealthSub> = ["networth", "cycle", "stocks", "i
 export default function WealthScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const params = useLocalSearchParams<{ sub?: string }>();
+  const params = useLocalSearchParams<{ sub?: string; tab?: string; filter?: string }>();
 
   const [sub, setSub] = useState<WealthSub>(
     params.sub === "cycle" || params.sub === "stocks" || params.sub === "ipos"
@@ -78,13 +78,35 @@ export default function WealthScreen() {
           onChange={setSub}
           renderTab={(id) =>
             id === "networth" ? (
-              <NetWorthTab />
+              <NetWorthTab
+                initialFilter={
+                  params.filter === "INVESTMENTS" ||
+                  params.filter === "DEPOSITS" ||
+                  params.filter === "REAL_ASSETS" ||
+                  params.filter === "LIABILITIES" ||
+                  params.filter === "ALL"
+                    ? params.filter
+                    : undefined
+                }
+              />
             ) : id === "cycle" ? (
               <CycleTab />
             ) : id === "stocks" ? (
-              <StocksTab />
+              <StocksTab
+                initialSub={
+                  params.tab === "recs" || params.tab === "risk" || params.tab === "paper"
+                    ? params.tab
+                    : undefined
+                }
+              />
             ) : (
-              <IposTab />
+              <IposTab
+                initialSub={
+                  params.tab === "open" || params.tab === "upcoming" || params.tab === "applied"
+                    ? params.tab
+                    : undefined
+                }
+              />
             )
           }
         />

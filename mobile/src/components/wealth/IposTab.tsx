@@ -86,13 +86,18 @@ function getScore(score?: { totalScore?: number } | number): number {
   return Math.round(score?.totalScore ?? 0);
 }
 
-export function IposTab() {
+export function IposTab({ initialSub }: { initialSub?: "open" | "upcoming" | "applied" } = {}) {
   const { colors } = useTheme();
   const { currencyCode } = useCurrency();
   const { showToast } = useToast();
   const { showError, showSuccess } = useAlert();
 
-  const [sub, setSub] = useState<"open" | "upcoming" | "applied">("open");
+  const [sub, setSub] = useState<"open" | "upcoming" | "applied">(initialSub ?? "open");
+  const [prevInitialSub, setPrevInitialSub] = useState(initialSub);
+  if (initialSub !== prevInitialSub) {
+    setPrevInitialSub(initialSub);
+    if (initialSub) setSub(initialSub);
+  }
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);

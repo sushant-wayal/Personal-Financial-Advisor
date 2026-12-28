@@ -7,6 +7,7 @@ import { getBrokerBalanceImpact, getTransactionImpact, updateBrokerBalanceBy, up
 import { adviseGoals } from "./GoalAdvisorService";
 import { getGoalOverview } from "./goals";
 import { isEligibleGoalTransaction, reconcileGoalSpending } from "./goalSpending";
+import { notifyIngestedTransactionIfNeeded } from "./proactiveIntelligence/evaluators";
 
 type TransactionIngestionInput = {
     raw?: string;
@@ -460,6 +461,22 @@ export async function ingestTransaction(input: TransactionIngestionInput) {
 
         await applyTransactionSideEffects(tx.amount, transactionType, timestamp);
 
+        try {
+            await notifyIngestedTransactionIfNeeded({
+                id: tx.id,
+                amount: tx.amount,
+                merchant: tx.merchant,
+                source,
+                type: transactionType,
+                transactionType,
+                confidence: tx.confidence,
+                categoryId: tx.categoryId,
+                categoryName: (tx as { category?: { name?: string } | null }).category?.name ?? null,
+            });
+        } catch (err) {
+            console.warn("[transaction-ingestion] notification hook notice:", err);
+        }
+
         return {
             ok: true,
             transaction: {
@@ -570,6 +587,22 @@ export async function ingestTransaction(input: TransactionIngestionInput) {
     });
 
     await applyTransactionSideEffects(tx.amount, parsed.type || parsed.transactionType || "OTHER", parsedTimestamp);
+
+    try {
+        await notifyIngestedTransactionIfNeeded({
+            id: tx.id,
+            amount: tx.amount,
+            merchant: tx.merchant,
+            source,
+            type: parsed.type || parsed.transactionType || "OTHER",
+            transactionType: parsed.transactionType || parsed.type || "OTHER",
+            confidence: tx.confidence,
+            categoryId: tx.categoryId,
+            categoryName: (tx as { category?: { name?: string } | null }).category?.name ?? null,
+        });
+    } catch (err) {
+        console.warn("[transaction-ingestion] notification hook notice:", err);
+    }
 
     return {
         ok: true,

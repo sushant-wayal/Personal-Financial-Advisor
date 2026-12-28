@@ -25,6 +25,7 @@ import {
   notifyMonthlySuggestionIfNew,
   setMemoryValue,
 } from "./notifier";
+import { runAllDailyEvaluators } from "./evaluators";
 import type { ActionableIntelligenceReport } from "./types";
 
 export async function runDailyProactiveIntelligence(options?: {
@@ -101,7 +102,13 @@ export async function runDailyProactiveIntelligence(options?: {
 
   let notificationTitle = "";
   let notificationBody = "";
-  let notificationRoute = "/";
+  let notificationRoute = "/wealth?sub=stocks&tab=recs";
+  let notificationCategoryId: "STOCK_SIGNAL" | "IPO_ALERT" | "MONTHLY_PLAN" | undefined;
+  let notificationMetadata: Record<string, unknown> = {
+    stockBuyCount: stockBuys.length,
+    stockSellCount: stockSells.length,
+    bestIpoSymbol: bestIpo?.symbol,
+  };
   let shouldNotify = options?.forceNotify || false;
   let stockSignature: string | null = null;
   const stockSessionDate = stockRun?.marketSessionDate ?? ipoRun.sessionDate;
@@ -119,19 +126,37 @@ export async function runDailyProactiveIntelligence(options?: {
     stockSignature = `${stockSessionDate}|${buildStockNotificationContent(stockBuys, stockSells).signature}`;
     notificationTitle = "☀️ North Morning Intel: Action Items for Today";
     notificationBody = `IPO: Apply for ${bestIpo.companyName} (${bestIpo.score.totalScore}/100, ${bestIpo.qibSub}x QIB). Stocks: ${stockSummaryParts.join(" & ")}.`;
-    notificationRoute = "/stock-intelligence";
+    notificationRoute = "/wealth?sub=stocks&tab=recs";
+    notificationCategoryId = "STOCK_SIGNAL";
+    notificationMetadata = {
+      ...notificationMetadata,
+      sessionDate: stockSessionDate,
+      symbols: [...stockBuys.map((b) => b.symbol), ...stockSells.map((s) => s.symbol)],
+    };
   } else if (hasIpoAction) {
     shouldNotify = true;
     notificationTitle = `🚀 IPO Alert: ${bestIpo.companyName} (${bestIpo.score.totalScore}/100)`;
     notificationBody = `Ranked #1 Best Pick (${bestIpo.qibSub}x QIB demand, ${bestIpo.totalSub ?? 0}x total). Bid 1 Lot @ ₹${bestIpo.priceCap} cut-off on final day.`;
-    notificationRoute = "/ipo-intelligence";
+    notificationRoute = "/wealth?sub=ipos&tab=open";
+    notificationCategoryId = "IPO_ALERT";
+    notificationMetadata = {
+      ...notificationMetadata,
+      actionType: "MARK_IPO_APPLIED",
+      symbol: bestIpo.symbol,
+    };
   } else if (hasStockAction) {
     shouldNotify = true;
     const stockContent = buildStockNotificationContent(stockBuys, stockSells);
     stockSignature = `${stockSessionDate}|${stockContent.signature}`;
     notificationTitle = stockContent.title;
     notificationBody = stockContent.body;
-    notificationRoute = "/stock-intelligence";
+    notificationRoute = "/wealth?sub=stocks&tab=recs";
+    notificationCategoryId = "STOCK_SIGNAL";
+    notificationMetadata = {
+      ...notificationMetadata,
+      sessionDate: stockSessionDate,
+      symbols: [...stockBuys.map((b) => b.symbol), ...stockSells.map((s) => s.symbol)],
+    };
   } else if (hasMonthlyMfAction) {
     shouldNotify = true;
     const mfAmt = Math.round(mfAmount).toLocaleString("en-IN");
@@ -141,7 +166,12 @@ export async function runDailyProactiveIntelligence(options?: {
       mfAmount > 0
         ? `Monthly surplus provisioned: ₹${mfAmt} for Mutual Funds (Nifty 50, Next 50, Midcap) and ₹${stockCreditStr} Stock Credit for this cycle.`
         : `Monthly stock credit provisioned: ₹${stockCreditStr} available for this cycle.`;
-    notificationRoute = "/investments";
+    notificationRoute = "/wealth?sub=cycle";
+    notificationCategoryId = "MONTHLY_PLAN";
+    notificationMetadata = {
+      ...notificationMetadata,
+      suggestionId: suggestionRecord?.id,
+    };
   }
 
   // 6. Direct Dispatch (No DB notification table)
@@ -151,11 +181,8 @@ export async function runDailyProactiveIntelligence(options?: {
       title: notificationTitle,
       body: notificationBody,
       route: notificationRoute,
-      metadata: {
-        stockBuyCount: stockBuys.length,
-        stockSellCount: stockSells.length,
-        bestIpoSymbol: bestIpo?.symbol,
-      },
+      categoryId: notificationCategoryId,
+      metadata: notificationMetadata,
     });
 
     if (notificationDispatched) {
@@ -179,8 +206,22 @@ export async function runDailyProactiveIntelligence(options?: {
     if (monthlyDispatched) notificationDispatched = true;
   }
 
+  // 7. Run all other daily evaluators (liabilities, deposits, recurring/subs, IPO lifecycle, goals, phase/deficit, stock risk/paper, system health)
+  let additionalAlertsSent = 0;
+  let alertCategories: string[] = [];
+  try {
+    const evalSummary = await runAllDailyEvaluators({
+      financialPhase: suggestionRecord?.phase ?? stockRun?.financialPhase ?? null,
+    });
+    additionalAlertsSent = evalSummary.sentCount;
+    alertCategories = evalSummary.categories;
+    if (evalSummary.sentCount > 0) notificationDispatched = true;
+  } catch (err) {
+    console.warn("[proactiveIntelligence] Daily evaluators notice:", err);
+  }
+
   const durationMs = Date.now() - startTime;
-  console.info(`[proactiveIntelligence] ✅ Pre-computation complete in ${durationMs}ms. Notification dispatched: ${notificationDispatched}`);
+  console.info(`[proactiveIntelligence] ✅ Pre-computation complete in ${durationMs}ms. Notification dispatched: ${notificationDispatched} (extra: ${additionalAlertsSent})`);
 
   return {
     sessionDate: ipoRun.sessionDate,
@@ -199,5 +240,7 @@ export async function runDailyProactiveIntelligence(options?: {
     notificationTitle: shouldNotify ? notificationTitle : undefined,
     notificationBody: shouldNotify ? notificationBody : undefined,
     notificationRoute: shouldNotify ? notificationRoute : undefined,
+    additionalAlertsSent,
+    alertCategories,
   };
 }

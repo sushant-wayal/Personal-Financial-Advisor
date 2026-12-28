@@ -208,6 +208,7 @@ export type InitialLedgerFilters = {
   dateRange?: string;
   dateFrom?: string;
   dateTo?: string;
+  search?: string;
 };
 
 export function LedgerTab({
@@ -224,8 +225,8 @@ export function LedgerTab({
   const { showError } = useAlert();
 
   // Filter state
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [searchInput, setSearchInput] = useState(initialFilters?.search || "");
+  const [debouncedSearch, setDebouncedSearch] = useState(initialFilters?.search || "");
   const [quickFilter, setQuickFilter] = useState<QuickTypeFilter>("all");
   const [dateRange, setDateRange] = useState(initialFilters?.dateRange || "all");
   const [dateFrom, setDateFrom] = useState(initialFilters?.dateFrom || "");
@@ -301,7 +302,7 @@ export function LedgerTab({
   const [deleting, setDeleting] = useState(false);
 
   // Sync incoming route params during render without cascading effects
-  const filterSig = `${initialFilters?.category ?? ""}|${initialFilters?.goalId ?? ""}|${initialFilters?.dateRange ?? ""}|${initialFilters?.dateFrom ?? ""}|${initialFilters?.dateTo ?? ""}`;
+  const filterSig = `${initialFilters?.category ?? ""}|${initialFilters?.goalId ?? ""}|${initialFilters?.dateRange ?? ""}|${initialFilters?.dateFrom ?? ""}|${initialFilters?.dateTo ?? ""}|${initialFilters?.search ?? ""}`;
   const [prevFilterSig, setPrevFilterSig] = useState(filterSig);
   if (filterSig !== prevFilterSig) {
     setPrevFilterSig(filterSig);
@@ -310,6 +311,11 @@ export function LedgerTab({
     if (initialFilters?.dateRange !== undefined) setDateRange(initialFilters.dateRange || "all");
     if (initialFilters?.dateFrom !== undefined) setDateFrom(initialFilters.dateFrom || "");
     if (initialFilters?.dateTo !== undefined) setDateTo(initialFilters.dateTo || "");
+    if (initialFilters?.search !== undefined) {
+      const nextSearch = initialFilters.search || "";
+      setSearchInput(nextSearch);
+      setDebouncedSearch(nextSearch);
+    }
   }
 
   // Debounce search input

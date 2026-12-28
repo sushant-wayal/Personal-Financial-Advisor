@@ -21,6 +21,7 @@ export default function MoneyScreen() {
     dateRange?: string;
     dateFrom?: string;
     dateTo?: string;
+    search?: string;
   }>();
 
   const [sub, setSub] = useState<MoneySub>(
@@ -32,13 +33,14 @@ export default function MoneyScreen() {
     dateRange: params.dateRange,
     dateFrom: params.dateFrom,
     dateTo: params.dateTo,
+    search: params.search,
   });
 
   const [addTxTrigger, setAddTxTrigger] = useState(0);
   const [addBudgetTrigger, setAddBudgetTrigger] = useState(0);
   const [addSubTrigger, setAddSubTrigger] = useState(0);
 
-  const paramSig = `${params.sub ?? ""}|${params.category ?? ""}|${params.goalId ?? ""}|${params.dateRange ?? ""}|${params.dateFrom ?? ""}|${params.dateTo ?? ""}`;
+  const paramSig = `${params.sub ?? ""}|${params.category ?? ""}|${params.goalId ?? ""}|${params.dateRange ?? ""}|${params.dateFrom ?? ""}|${params.dateTo ?? ""}|${params.search ?? ""}`;
   const [prevParamSig, setPrevParamSig] = useState(paramSig);
   if (paramSig !== prevParamSig) {
     setPrevParamSig(paramSig);
@@ -50,7 +52,8 @@ export default function MoneyScreen() {
       params.goalId !== undefined ||
       params.dateRange !== undefined ||
       params.dateFrom !== undefined ||
-      params.dateTo !== undefined
+      params.dateTo !== undefined ||
+      params.search !== undefined
     ) {
       setLedgerFilters({
         category: params.category,
@@ -58,6 +61,7 @@ export default function MoneyScreen() {
         dateRange: params.dateRange,
         dateFrom: params.dateFrom,
         dateTo: params.dateTo,
+        search: params.search,
       });
       if (!params.sub) setSub("ledger");
     }

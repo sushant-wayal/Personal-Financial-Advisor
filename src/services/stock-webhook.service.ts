@@ -2,6 +2,7 @@ import { withGmailAuth, fetchGmailMessage, extractEmailBody, getHeaderValue, sea
 import { prisma } from "../lib/prisma";
 import { parseDepositoryEmail } from "./depository-parser";
 import { markStockRecommendationsSold } from "./stockRecommendations";
+import { notifyDepositorySync } from "./proactiveIntelligence/evaluators";
 
 export interface IngestStockEmailInput {
     messageId?: string;
@@ -278,6 +279,15 @@ export async function ingestStockEmailAlert(input: IngestStockEmailInput): Promi
             });
         }
 
+        if (result.updatedCount > 0) {
+            const updatedItems = result.stocks
+                .filter((s) => s.action === "UPDATED")
+                .map((s) => ({ label: s.symbol, action: s.type, units: s.quantity }));
+            await notifyDepositorySync({ kind: "STOCK", items: updatedItems }).catch((err) => {
+                console.warn("[stock-webhook] sync notification notice:", err);
+            });
+        }
+
         return result;
     }
 
@@ -329,6 +339,13 @@ export async function ingestStockEmailAlert(input: IngestStockEmailInput): Promi
         quantity: qty,
         newQuantity: newQty,
         action: "UPDATED",
+    });
+
+    await notifyDepositorySync({
+        kind: "STOCK",
+        items: [{ label: matchedStock.symbol, action: tradeType, units: qty }],
+    }).catch((err) => {
+        console.warn("[stock-webhook] sync notification notice:", err);
     });
 
     return result;

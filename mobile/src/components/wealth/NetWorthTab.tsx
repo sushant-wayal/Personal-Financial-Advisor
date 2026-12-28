@@ -147,7 +147,7 @@ function getItemValue(item: Record<string, unknown>, category: "asset" | "liabil
   return Number(item.currentWorth ?? item.currentBalance ?? item.principalAmount ?? item.value ?? 0);
 }
 
-export function NetWorthTab() {
+export function NetWorthTab({ initialFilter }: { initialFilter?: FilterTab } = {}) {
   const router = useRouter();
   const { colors } = useTheme();
   const { currencyCode, currencySymbol } = useCurrency();
@@ -158,7 +158,12 @@ export function NetWorthTab() {
   const [data, setData] = useState<NetWorthData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<FilterTab>("ALL");
+  const [filter, setFilter] = useState<FilterTab>(initialFilter ?? "ALL");
+  const [prevInitialFilter, setPrevInitialFilter] = useState(initialFilter);
+  if (initialFilter !== prevInitialFilter) {
+    setPrevInitialFilter(initialFilter);
+    if (initialFilter) setFilter(initialFilter);
+  }
 
   const [brokerOpen, setBrokerOpen] = useState(false);
   const [brokerInput, setBrokerInput] = useState("");

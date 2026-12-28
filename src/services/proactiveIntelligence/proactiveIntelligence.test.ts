@@ -27,6 +27,10 @@ vi.mock("../paperTrading", () => ({
   syncPaperPortfolioWithMarketBars: vi.fn().mockResolvedValue({ totalEquity: 100000 }),
 }));
 
+vi.mock("./evaluators", () => ({
+  runAllDailyEvaluators: vi.fn().mockResolvedValue({ sentCount: 0, categories: [] }),
+}));
+
 vi.mock("./notifier", () => ({
   LAST_STOCK_SIG_KEY: "last_notified_stock_signature",
   LAST_SUGGESTION_ID_KEY: "last_notified_suggestion_id",
