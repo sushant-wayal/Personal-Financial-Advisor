@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
-import { formatPersistedRun, mergeCrossSessionInvestedItems } from "./index";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { prisma } from "../../lib/prisma";
+import {
+  formatPersistedRun,
+  getCrossSessionInvestedItems,
+  mergeCrossSessionInvestedItems,
+} from "./index";
 import { calculateStockBrokerage, calculateStockCharges } from "../shared";
 
 describe("formatPersistedRun — Stock Recommendation Serialization", () => {
@@ -573,5 +578,56 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
       "item-old-eternal",
     ]);
     expect(run.recommendations[2].status).toBe("INVESTED");
+  });
+
+  describe("getCrossSessionInvestedItems — lifecycle filter", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("excludes old INVESTED BUY items that already entered a later HOLD/SELL lifecycle", async () => {
+      vi.spyOn(prisma.stockRecommendationItem, "findMany").mockResolvedValue([
+        {
+          id: "item-thu-eternal",
+          symbol: "ETERNAL",
+          exchange: "NSE",
+          type: "BUY",
+          status: "INVESTED",
+          investedAt: new Date("2026-12-28T03:41:58.559Z"),
+          createdAt: new Date("2026-12-24T11:53:37.000Z"),
+          detail: "{}",
+        },
+        {
+          id: "item-oct-eternal",
+          symbol: "ETERNAL",
+          exchange: "NSE",
+          type: "BUY",
+          status: "INVESTED",
+          investedAt: new Date("2026-10-30T06:24:27.829Z"),
+          createdAt: new Date("2026-10-30T04:14:52.000Z"),
+          detail: "{}",
+        },
+        {
+          id: "item-new-symbol",
+          symbol: "TCS",
+          exchange: "NSE",
+          type: "BUY",
+          status: "INVESTED",
+          investedAt: new Date("2026-12-28T04:00:00.000Z"),
+          createdAt: new Date("2026-12-28T03:00:00.000Z"),
+          detail: "{}",
+        },
+      ] as any);
+
+      vi.spyOn(prisma.stockRecommendationItem, "groupBy").mockResolvedValue([
+        {
+          symbol: "eternal",
+          _max: { createdAt: new Date("2026-11-20T05:00:00.000Z") },
+        },
+      ] as any);
+
+      const active = await getCrossSessionInvestedItems("run-mon");
+      expect(active.map((i) => i.id)).toEqual(["item-thu-eternal", "item-new-symbol"]);
+    });
   });
 });

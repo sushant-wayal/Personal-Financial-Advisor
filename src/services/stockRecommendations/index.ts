@@ -746,22 +746,49 @@ type PersistedRecommendationItem = {
   status?: string;
   investedAt?: Date | null;
   investedAmount?: number | null;
+  createdAt?: Date;
 };
 
 /**
- * Fetch INVESTED BUY items from other runs so executed buys remain visible
- * across sessions until they transition to HOLD/SELL or are exited.
+ * Fetch INVESTED BUY items from other runs that have NOT yet moved into a later
+ * HOLD/SELL lifecycle stage, so completed past trades never reappear when the
+ * same symbol is bought again later.
  */
 export async function getCrossSessionInvestedItems(
   excludeRunId: string,
 ): Promise<PersistedRecommendationItem[]> {
-  return prisma.stockRecommendationItem.findMany({
-    where: {
-      runId: { not: excludeRunId },
-      type: "BUY",
-      status: "INVESTED",
-    },
-    orderBy: [{ investedAt: "desc" }, { createdAt: "desc" }],
+  const [items, lifecycleRows] = await Promise.all([
+    prisma.stockRecommendationItem.findMany({
+      where: {
+        runId: { not: excludeRunId },
+        type: "BUY",
+        status: "INVESTED",
+      },
+      orderBy: [{ investedAt: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.stockRecommendationItem.groupBy({
+      by: ["symbol"],
+      where: { type: { in: ["HOLD", "SELL"] } },
+      _max: { createdAt: true },
+    }),
+  ]);
+
+  const latestLifecycleAt = new Map<string, number>();
+  for (const row of lifecycleRows) {
+    if (!row._max.createdAt) continue;
+    const sym = row.symbol.toUpperCase();
+    const ts = row._max.createdAt.getTime();
+    const prev = latestLifecycleAt.get(sym);
+    if (prev === undefined || ts > prev) {
+      latestLifecycleAt.set(sym, ts);
+    }
+  }
+
+  return items.filter((item) => {
+    const lifecycleTs = latestLifecycleAt.get(item.symbol.toUpperCase());
+    if (lifecycleTs === undefined) return true;
+    const itemTs = (item.investedAt ?? item.createdAt)?.getTime() ?? 0;
+    return itemTs > lifecycleTs;
   });
 }
 
