@@ -489,8 +489,10 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
         symbol: "ETERNAL",
         exchange: "NSE",
         type: "BUY",
-        status: "PENDING",
-        detail: JSON.stringify({ type: "BUY", symbol: "ETERNAL", exchange: "NSE", quantity: 4, entryPrice: 340 }),
+        status: "INVESTED",
+        investedAt: new Date("2026-12-28T04:45:00.000Z"),
+        investedAmount: 1360,
+        detail: JSON.stringify({ type: "BUY", symbol: "ETERNAL", exchange: "NSE", status: "INVESTED", quantity: 4, entryPrice: 340 }),
       },
       {
         id: "item-mon-icici",
@@ -501,11 +503,11 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
         detail: JSON.stringify({ type: "BUY", symbol: "ICICIBANK", exchange: "NSE", quantity: 1, entryPrice: 1200 }),
       },
     ];
-    const heldStocks = [{ symbol: "ETERNAL", currentQuantity: 3, currentPrice: 340 }];
+    const heldStocks = [{ symbol: "ETERNAL", currentQuantity: 7, currentPrice: 340 }];
 
-    // Still held and not yet HOLD/SELL -> keeps most recent INVESTED BUY (deduped)
+    // Still held and not yet HOLD/SELL -> keeps ALL distinct INVESTED BUY items even when current run also has an INVESTED BUY for same symbol
     const merged = mergeCrossSessionInvestedItems(mondayItems, [thursdayEternalBuy, olderEternalBuy], heldStocks);
-    expect(merged.map((i) => i.id)).toEqual(["item-mon-eternal", "item-mon-icici", "item-thu-eternal"]);
+    expect(merged.map((i) => i.id)).toEqual(["item-mon-eternal", "item-mon-icici", "item-thu-eternal", "item-old-eternal"]);
 
     // Once transitioned to HOLD -> stale past BUY is hidden
     const holdItems = [
@@ -568,6 +570,7 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
       "item-mon-eternal",
       "item-mon-icici",
       "item-thu-eternal",
+      "item-old-eternal",
     ]);
     expect(run.recommendations[2].status).toBe("INVESTED");
   });

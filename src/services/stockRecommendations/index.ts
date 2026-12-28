@@ -767,8 +767,8 @@ export async function getCrossSessionInvestedItems(
 
 /**
  * Keep past INVESTED BUY items visible when the stock is still held and has not
- * yet transitioned to HOLD or SELL in the current run. Deduplicates by symbol
- * (keeping the most recently invested item per symbol).
+ * yet transitioned to HOLD or SELL in the current run. Deduplicates by item ID
+ * so distinct executed buys for the same symbol all remain visible.
  */
 export function mergeCrossSessionInvestedItems(
   currentItems: PersistedRecommendationItem[],
@@ -781,16 +781,10 @@ export function mergeCrossSessionInvestedItems(
       .filter((i) => i.type === "HOLD" || i.type === "SELL")
       .map((i) => i.symbol.toUpperCase()),
   );
-  const currentInvestedBuySymbols = new Set(
-    currentItems
-      .filter((i) => i.type === "BUY" && i.status === "INVESTED")
-      .map((i) => i.symbol.toUpperCase()),
-  );
   const heldSymbols = liveStocks !== undefined
     ? new Set(liveStocks.filter((s) => s.currentQuantity > 0).map((s) => s.symbol.toUpperCase()))
     : null;
 
-  const addedSymbols = new Set<string>();
   const merged = [...currentItems];
 
   for (const item of pastInvestedItems) {
@@ -801,9 +795,8 @@ export function mergeCrossSessionInvestedItems(
     // Hide stale BUY once it has transitioned to HOLD/SELL or position is closed
     if (transitionedSymbols.has(sym)) continue;
     if (heldSymbols !== null && !heldSymbols.has(sym)) continue;
-    if (currentInvestedBuySymbols.has(sym) || addedSymbols.has(sym)) continue;
 
-    addedSymbols.add(sym);
+    existingIds.add(item.id);
     merged.push(item);
   }
 
