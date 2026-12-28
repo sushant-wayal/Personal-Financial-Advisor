@@ -2,7 +2,7 @@
   "expo": {
     "name": "North",
     "slug": "north",
-    "version": "2.5.1",
+    "version": "1.0.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
