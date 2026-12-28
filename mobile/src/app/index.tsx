@@ -19,12 +19,13 @@ import { fetchClientLast90Stats } from "../lib/cycleStats";
 import { formatCurrencyAmount, useCurrency } from "../providers/CurrencyProvider";
 import { useUserProfile } from "../providers/UserProfileProvider";
 import { useTheme } from "../providers/ThemeProvider";
+import { useAdvisorContext } from "../providers/AdvisorProvider";
 import { NorthHeader } from "../components/NorthHeader";
+import { NoriMascot } from "../components/NoriMascot";
 import {
   GeminiAmbientGlow,
   MotionReveal,
   SegmentedTabs,
-  SparkIcon,
   TonalCard,
   TonalSub,
   formatCompactINR,
@@ -403,6 +404,7 @@ export default function HomeScreen() {
   const { colors } = useTheme();
   const { currencyCode } = useCurrency();
   const { setOwnerName } = useUserProfile();
+  const { openAdvisor } = useAdvisorContext();
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [quickSignals, setQuickSignals] = useState<QuickSignals>({
@@ -1027,8 +1029,14 @@ export default function HomeScreen() {
           <TonalCard style={styles.sectionCard}>
             <View style={styles.sectionHead}>
               <View style={styles.rowCenter}>
-                <SparkIcon size={16} />
-                <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Insights</Text>
+                <NoriMascot
+                  size={28}
+                  mood={topInsight?.message ? "happy" : "curious"}
+                  showShadow={false}
+                  label="Ask Nori about your insights"
+                  onPress={openAdvisor}
+                />
+                <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Nori&apos;s Insights</Text>
               </View>
               <Pressable onPress={() => router.push("/insights")}>
                 <Text style={[styles.linkText, { color: colors.accent }]}>

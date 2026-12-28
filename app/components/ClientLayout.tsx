@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
 import MobileNav from "./MobileNav";
+import NoriCompanion from "./NoriCompanion";
 import { WebAlertProvider } from "@/src/providers/AlertProvider";
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
@@ -27,6 +28,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
                 </div>
             </div>
             <MobileNav />
+            <NoriCompanion />
         </WebAlertProvider>
     );
 }

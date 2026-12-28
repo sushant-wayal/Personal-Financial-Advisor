@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { DollarSign, Home, MessageCircle, PieChart, Settings, TrendingUp, Wallet } from "lucide-react";
+import { DollarSign, Home, PieChart, Settings, TrendingUp, Wallet } from "lucide-react";
+import NoriMascot from "./NoriMascot";
 
 const navItems = [
     { label: "Dashboard", icon: Home, href: "/" },
@@ -10,7 +11,7 @@ const navItems = [
     { label: "Transactions", icon: PieChart, href: "/transactions" },
     { label: "Goals", icon: DollarSign, href: "/goals" },
     { label: "Invest", icon: TrendingUp, href: "/investments" },
-    { label: "Advisor", icon: MessageCircle, href: "/advisor" },
+    { label: "Nori", icon: null, href: "/advisor" },
     { label: "Settings", icon: Settings, href: "/settings" },
 ];
 
@@ -37,7 +38,11 @@ export default function MobileNav() {
                                     : "text-muted-foreground active:scale-[0.98]"
                                 }`}
                         >
-                            <Icon size={18} className={isActive ? "text-foreground" : "text-muted-foreground"} />
+                            {Icon ? (
+                                <Icon size={18} className={isActive ? "text-foreground" : "text-muted-foreground"} />
+                            ) : (
+                                <NoriMascot size={22} mood={isActive ? "happy" : "idle"} showShadow={false} />
+                            )}
                             <span className="leading-none">{item.label}</span>
                         </Link>
                     );

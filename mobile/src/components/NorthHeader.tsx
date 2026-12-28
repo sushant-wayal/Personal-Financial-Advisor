@@ -5,7 +5,8 @@ import { useRouter } from "expo-router";
 import { useTheme } from "../providers/ThemeProvider";
 import { useAdvisorContext } from "../providers/AdvisorProvider";
 import { useUserProfile } from "../providers/UserProfileProvider";
-import { GeminiBorderRing, PressScale, SparkIcon } from "./ui/NorthPrimitives";
+import { GeminiBorderRing, PressScale } from "./ui/NorthPrimitives";
+import { NoriMascot } from "./NoriMascot";
 import { SkeletonBar } from "./ui/NorthSkeletons";
 
 export function NorthHeader({
@@ -29,7 +30,7 @@ export function NorthHeader({
 }) {
   const router = useRouter();
   const { colors } = useTheme();
-  const { openAdvisor } = useAdvisorContext();
+  const { openAdvisor, isAdvisorOpen } = useAdvisorContext();
   const { ownerName } = useUserProfile();
   const avatarInitial = ownerName.trim() ? ownerName.trim().charAt(0).toUpperCase() : "";
 
@@ -63,14 +64,14 @@ export function NorthHeader({
         {showAsk ? (
           <PressScale
             accessibilityRole="button"
-            accessibilityLabel="Ask North Advisor"
+            accessibilityLabel="Ask Nori"
             scaleTo={0.94}
             onPress={openAdvisor}
           >
             <GeminiBorderRing radius={18} gradientId="northAskRing">
               <View style={[styles.askPill, { backgroundColor: colors.bgSurface }]}>
-                <SparkIcon size={15} />
-                <Text style={[styles.askLabel, { color: colors.textPrimary }]}>Ask</Text>
+                <NoriMascot size={24} mood={isAdvisorOpen ? "happy" : "idle"} showShadow={false} />
+                <Text style={[styles.askLabel, { color: colors.textPrimary }]}>Ask Nori</Text>
               </View>
             </GeminiBorderRing>
           </PressScale>
@@ -186,11 +187,12 @@ const styles = StyleSheet.create({
   },
   askPill: {
     height: 36,
-    paddingHorizontal: 14,
+    paddingLeft: 8,
+    paddingRight: 13,
     borderRadius: 18,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
   },
   askLabel: {
     fontFamily: "Inter",

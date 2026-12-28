@@ -28,13 +28,13 @@ import {
   AnimatedBar,
   BottomSheet,
   EmptyStateCard,
-  SparkIcon,
   TonalCard,
   TonalSub,
   formatCompactINR,
   progressColor,
   useToast,
 } from "../ui/NorthPrimitives";
+import { NoriMascot } from "../NoriMascot";
 import { CardLinesSkeleton, GoalsSkeleton } from "../ui/NorthSkeletons";
 
 function parseCompactAmountLabel(raw?: string): number {
@@ -333,8 +333,12 @@ export function GoalsTab({
             onPress={() => void loadAiCommentary(false)}
             style={[styles.commentaryBtn, { backgroundColor: colors.bgSurface }]}
           >
-            <SparkIcon size={14} />
-            <Text style={[styles.commentaryText, { color: colors.textPrimary }]}>Commentary</Text>
+            <NoriMascot
+              size={20}
+              mood={aiLoading ? "thinking" : conflicts.length > 0 ? "alert" : "happy"}
+              showShadow={false}
+            />
+            <Text style={[styles.commentaryText, { color: colors.textPrimary }]}>Nori&apos;s Take</Text>
           </Pressable>
         </View>
 

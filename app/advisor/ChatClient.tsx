@@ -8,6 +8,8 @@ import ArtifactRenderer from "../components/advisor/ArtifactRenderer";
 import type { AdvisorResponse } from "@/src/types/advisor";
 import { History, Plus } from "lucide-react";
 import ConversationSidebar from "./components/ConversationSidebar";
+import NoriMascot from "../components/NoriMascot";
+import { MASCOT_NAME, getNoriRouteQuips, getNoriStatusMood, pickNextQuip } from "@/src/services/advisorMascot";
 import { parseConversationTurns, type EnrichedConversation } from "@/src/services/aiConversation";
 
 type ChatTurn = { question: string; response: AdvisorResponse | null };
@@ -81,19 +83,9 @@ function OrbitingLoader({ color }: { color: string }) {
     );
 }
 
-function phaseColor(phase: StatusPhase): string {
-    switch (phase) {
-        case "querying":   return "#a78bfa";
-        case "processing": return "#f59e0b";
-        case "done":       return "#34d399";
-        default:           return "#60a5fa"; // thinking
-    }
-}
-
 // ── LiveStatusPanel — mirrors the mobile LiveStatusPanel ─────────────────────
 function LiveStatusPanel({ status }: { status: NonNullable<LiveStatus> }) {
     const isDone = status.phase === "done";
-    const dot = phaseColor(status.phase);
 
     return (
         <div
@@ -105,14 +97,11 @@ function LiveStatusPanel({ status }: { status: NonNullable<LiveStatus> }) {
         >
             {/* Header row */}
             <div className="flex items-center gap-2.5">
-                {isDone ? (
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="shrink-0">
-                        <circle cx="7" cy="7" r="7" fill="#34d399" fillOpacity="0.15" />
-                        <path d="M4 7l2 2 4-4" stroke="#34d399" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                ) : (
-                    <OrbitingLoader color={dot} />
-                )}
+                <NoriMascot
+                    size={36}
+                    mood={getNoriStatusMood(status.phase)}
+                    showShadow={false}
+                />
 
                 <span className={`flex-1 font-medium leading-snug ${isDone ? "text-emerald-400" : "text-zinc-200"}`}>
                     {status.message}
@@ -261,10 +250,24 @@ export default function ChatClient() {
     const [threads, setThreads] = useState<ChatTurn[]>([]);
     const [loading, setLoading] = useState(false);
     const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
+    const [noriQuipIndex, setNoriQuipIndex] = useState(0);
+    const [noriPoked, setNoriPoked] = useState(false);
     const liveRef = useRef<HTMLDivElement | null>(null);
     const inFlightRef = useRef(false);
 
     const liveStatus = useStatusPoller(activeRequestId, loading);
+    const chatQuips = getNoriRouteQuips("/advisor");
+    const activeQuip = pickNextQuip(chatQuips, noriQuipIndex).quip;
+    const latestTurnFailed = Boolean(threads.length && threads[threads.length - 1]?.response?.narrative?.startsWith("Error:"));
+    const headerMood = loading
+        ? getNoriStatusMood(liveStatus?.phase ?? "thinking")
+        : latestTurnFailed
+          ? "alert"
+          : threads.length > 0
+            ? "happy"
+            : noriPoked
+              ? activeQuip.mood
+              : "waving";
 
     const handleSelectConversation = useCallback((conv: EnrichedConversation) => {
         const turns = parseConversationTurns(conv.value);
@@ -423,9 +426,10 @@ export default function ChatClient() {
                 {/* Top toolbar */}
                 <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3 pt-2 mb-2">
                     <div className="flex items-center gap-2">
+                        <NoriMascot size={26} mood={headerMood} showShadow={false} />
                         <span className="flex h-2 w-2 rounded-full bg-emerald-400" />
                         <span className="text-xs font-medium text-zinc-400">
-                            {threads.length ? `${threads.length} turn${threads.length > 1 ? "s" : ""}` : "New Session"}
+                            {loading ? `${MASCOT_NAME} is checking…` : threads.length ? `${threads.length} turn${threads.length > 1 ? "s" : ""}` : `${MASCOT_NAME} is ready`}
                         </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -461,24 +465,39 @@ export default function ChatClient() {
                 <div className="prose prose-invert max-w-none text-sm">
                     {!threads.length && (
                         <div className="my-6 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-5 shadow-inner">
-                            <div className="flex items-center gap-2 mb-2">
-                                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-purple-500/10 text-purple-400">
-                                    ✦
-                                </span>
-                                <span className="font-medium text-zinc-200">Analysis Ready</span>
-                                {suggestionsLoading && (
-                                    <span className="ml-auto flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-400">
-                                        <OrbitingLoader color="#a78bfa" /> AI
-                                    </span>
-                                )}
+                            <div className="mb-4 flex flex-col items-center text-center sm:flex-row sm:items-center sm:gap-4 sm:text-left">
+                                <NoriMascot
+                                    size={84}
+                                    mood={noriPoked ? activeQuip.mood : "waving"}
+                                    label={`Poke ${MASCOT_NAME} for a tip`}
+                                    onClick={() => {
+                                        if (noriPoked) {
+                                            setNoriQuipIndex((i) => i + 1);
+                                        } else {
+                                            setNoriPoked(true);
+                                        }
+                                    }}
+                                />
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                                        <span className="text-base font-semibold text-zinc-100">Hi! I&apos;m {MASCOT_NAME}</span>
+                                        {suggestionsLoading && (
+                                            <span className="flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-400">
+                                                <OrbitingLoader color="#a78bfa" /> syncing
+                                            </span>
+                                        )}
+                                    </div>
+                                    <p className="mt-1 text-xs text-zinc-300">
+                                        {noriPoked
+                                            ? activeQuip.text
+                                            : suggestionsLoading
+                                              ? "Personalizing ideas based on your latest financial snapshot…"
+                                              : suggestions.length > 0
+                                                ? "Tap me for a quick tip, or pick a live question below:"
+                                                : "Ask about a purchase, a goal deadline, cash runway, or what should move first."}
+                                    </p>
+                                </div>
                             </div>
-                            <p className="text-xs text-zinc-400 mb-4">
-                                {suggestionsLoading
-                                    ? "Personalizing questions based on your latest financial snapshot…"
-                                    : suggestions.length > 0
-                                        ? "Here are suggestions based on your live financial data:"
-                                        : "Ask about a purchase, a goal deadline, cash runway, or what should move first."}
-                            </p>
 
                             <div className="flex flex-col gap-2">
                                 {suggestionsLoading
@@ -514,7 +533,16 @@ export default function ChatClient() {
                                 </CardContent>
                             </Card>
                             {entry.response && (
-                                <div className="mt-3 space-y-4">
+                                <div className="mt-3 space-y-3">
+                                    <div className="not-prose flex items-center gap-1.5 text-[11px] font-semibold text-indigo-300">
+                                        <NoriMascot
+                                            size={22}
+                                            mood={entry.response.narrative.startsWith("Error:") ? "alert" : "happy"}
+                                            animate={false}
+                                            showShadow={false}
+                                        />
+                                        <span>{MASCOT_NAME}</span>
+                                    </div>
                                     {!!entry.response.narrative && (
                                         <div className="prose prose-invert max-w-none text-sm">
                                             <ReactMarkdown>{entry.response.narrative}</ReactMarkdown>
@@ -557,8 +585,8 @@ export default function ChatClient() {
                                 void send();
                             }
                         }}
-                        aria-label="Ask the financial advisor"
-                        placeholder="Ask the financial advisor"
+                        aria-label={`Ask ${MASCOT_NAME}`}
+                        placeholder={`Ask ${MASCOT_NAME} anything about your money…`}
                     />
                 </div>
                 <div className="flex gap-2 sm:gap-5">

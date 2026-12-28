@@ -13,7 +13,8 @@ import { apiUrl } from "../lib/apiBaseUrl";
 import { fetchCachedValue } from "../lib/clientCache";
 import { useTheme } from "../providers/ThemeProvider";
 import { HeaderCircleButton, NorthHeader } from "../components/NorthHeader";
-import { EmptyStateCard, GeminiAmbientGlow, MotionReveal, SparkIcon, TonalCard, useToast } from "../components/ui/NorthPrimitives";
+import { NoriMascot } from "../components/NoriMascot";
+import { EmptyStateCard, GeminiAmbientGlow, MotionReveal, TonalCard, useToast } from "../components/ui/NorthPrimitives";
 import { CardLinesSkeleton, InsightsSkeleton } from "../components/ui/NorthSkeletons";
 
 type Insight = {
@@ -275,8 +276,8 @@ export default function InsightsScreen() {
             <TonalCard style={[styles.summaryCard, { overflow: "hidden" }]}>
               <GeminiAmbientGlow pulse={generating} style={{ height: 150 }} />
               <View style={styles.summaryHead}>
-                <SparkIcon size={16} />
-                <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>AI Summary</Text>
+                <NoriMascot size={28} mood={generating ? "thinking" : "happy"} showShadow={false} />
+                <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>Nori&apos;s Summary</Text>
               </View>
               <View style={{ gap: 10 }}>
                 {summaryBlocks.map((block, bIdx) => {

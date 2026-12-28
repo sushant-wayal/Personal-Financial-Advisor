@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import NoriMascot from "./NoriMascot";
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -203,7 +204,11 @@ export default function AIInsightsPreview() {
                         >
                             <div className="flex items-start gap-2">
                                 <div className="mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-full bg-primary/15 text-sm ring-1 ring-primary/20">
-                                    {getInsightEmoji(insight.type)}
+                                    {insight.type === "ai_summary" ? (
+                                        <NoriMascot size={20} mood="happy" showShadow={false} />
+                                    ) : (
+                                        getInsightEmoji(insight.type)
+                                    )}
                                 </div>
                                 <div className="min-w-0 flex-1 space-y-1.5">
                                     <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">

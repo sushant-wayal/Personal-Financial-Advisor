@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import NoriMascot from "./NoriMascot";
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -167,10 +168,10 @@ export default function InsightsPanel() {
             {aiInsight && (
                 <Card className={`border ${getInsightColor(aiInsight.type)}`}>
                     <CardHeader>
-                        <div className="flex items-center gap-2">
-                            <span className="text-2xl">{getInsightIcon(aiInsight.type)}</span>
+                        <div className="flex items-center gap-2.5">
+                            <NoriMascot size={36} mood="happy" showShadow={false} />
                             <div>
-                                <CardTitle className="text-base">AI-Generated Summary</CardTitle>
+                                <CardTitle className="text-base">Nori&apos;s Summary</CardTitle>
                                 <CardDescription>Personalized analysis from your transactions</CardDescription>
                             </div>
                         </div>

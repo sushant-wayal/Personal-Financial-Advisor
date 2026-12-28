@@ -21,7 +21,9 @@ import { useAdvisorContext } from "../../providers/AdvisorProvider";
 import { useTheme } from "../../providers/ThemeProvider";
 import ArtifactRenderer from "./ArtifactRenderer";
 import { ConfirmModal } from "../ConfirmModal";
-import { GeminiAmbientGlow, GeminiBorderRing, MotionReveal, SparkIcon, useAndroidKeyboardInset, useToast } from "../ui/NorthPrimitives";
+import { GeminiAmbientGlow, GeminiBorderRing, MotionReveal, useAndroidKeyboardInset, useToast } from "../ui/NorthPrimitives";
+import { NoriMascot } from "../NoriMascot";
+import { MASCOT_NAME, NORI_CHAT_QUIPS, getNoriGreeting, getNoriStatusMood, pickNextQuip } from "../../lib/noriMascot";
 import { AdvisorHistorySkeleton, AdvisorSuggestionsSkeleton } from "../ui/NorthSkeletons";
 import { apiUrl } from "../../lib/apiBaseUrl";
 import type { AdvisorResponse } from "../../types/advisor";
@@ -189,6 +191,8 @@ export default function AdvisorOverlay() {
   const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(true);
+  const [noriQuipIndex, setNoriQuipIndex] = useState(0);
+  const [noriPoked, setNoriPoked] = useState(false);
 
   // History state
   const [searchText, setSearchText] = useState("");
@@ -416,6 +420,18 @@ export default function AdvisorOverlay() {
   const SheetWrapper = Platform.OS === "ios" ? KeyboardAvoidingView : View;
   const wrapperProps = Platform.OS === "ios" ? { behavior: "padding" as const } : {};
 
+  const activeQuip = pickNextQuip(NORI_CHAT_QUIPS, noriQuipIndex).quip;
+  const latestTurnFailed = Boolean(threads.length && threads[threads.length - 1]?.response?.narrative?.startsWith("Error:"));
+  const headerMood = loading
+    ? getNoriStatusMood(liveStatus?.phase ?? "thinking")
+    : latestTurnFailed
+      ? "alert"
+      : threads.length > 0
+        ? "happy"
+        : noriPoked
+          ? activeQuip.mood
+          : "waving";
+
   return (
     <Modal visible={isAdvisorOpen} transparent animationType="slide" onRequestClose={closeAdvisor} statusBarTranslucent>
       <SheetWrapper style={containerStyle} {...wrapperProps}>
@@ -435,15 +451,18 @@ export default function AdvisorOverlay() {
 
           {/* Header */}
           <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.textPrimary }]}>North Advisor</Text>
-              <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-                Live financial context · Confirms changes
-              </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10, flex: 1 }}>
+              <NoriMascot size={36} mood={headerMood} showShadow={false} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: colors.textPrimary }]}>{MASCOT_NAME}</Text>
+                <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+                  {loading ? "Checking your numbers…" : "Your North Star guide · Confirms changes"}
+                </Text>
+              </View>
             </View>
             <Pressable
               onPress={closeAdvisor}
-              accessibilityLabel="Close advisor"
+              accessibilityLabel={`Close ${MASCOT_NAME}`}
               style={[styles.closeBtn, { backgroundColor: colors.bgElevated }]}
             >
               <Feather name="x" size={16} color={colors.textSecondary} />
@@ -494,15 +513,25 @@ export default function AdvisorOverlay() {
               >
                 {threads.length === 0 ? (
                   <View style={styles.emptyWrap}>
-                    <View style={[styles.emptyIconCircle, { backgroundColor: colors.bgSurface, overflow: "hidden" }]}>
-                      <GeminiAmbientGlow />
-                      <SparkIcon size={24} />
-                    </View>
+                    <NoriMascot
+                      size={88}
+                      mood={noriPoked ? activeQuip.mood : "waving"}
+                      label={`Poke ${MASCOT_NAME} for a tip`}
+                      onPress={() => {
+                        if (noriPoked) {
+                          setNoriQuipIndex((i) => i + 1);
+                        } else {
+                          setNoriPoked(true);
+                        }
+                      }}
+                    />
                     <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-                      Ask anything about your finances
+                      {getNoriGreeting(new Date().getHours())}
                     </Text>
                     <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                      Analyze cashflow, goals, reserves, or request edits with confirmation.
+                      {noriPoked
+                        ? activeQuip.text
+                        : "Tap me for a quick tip, or ask about cashflow, goals, reserves, or edits."}
                     </Text>
 
                     {suggestionsLoading ? (
@@ -537,9 +566,14 @@ export default function AdvisorOverlay() {
                       {turn.response ? (
                         <View style={{ gap: 10 }}>
                           <View style={styles.assistantLabel}>
-                            <SparkIcon size={14} />
+                            <NoriMascot
+                              size={20}
+                              mood={turn.response.narrative.startsWith("Error:") ? "alert" : "happy"}
+                              animate={false}
+                              showShadow={false}
+                            />
                             <Text style={{ color: colors.textMuted, fontFamily: "Inter", fontSize: 11, fontWeight: "600" }}>
-                              North
+                              {MASCOT_NAME}
                             </Text>
                           </View>
                           {turn.response.narrative ? (
@@ -556,7 +590,11 @@ export default function AdvisorOverlay() {
                       ) : idx === threads.length - 1 && liveStatus ? (
                         <View style={[styles.statusCard, { backgroundColor: colors.bgSurface }]}>
                           <View style={styles.statusHead}>
-                            <ActivityIndicator size="small" color={colors.accent} />
+                            <NoriMascot
+                              size={34}
+                              mood={getNoriStatusMood(liveStatus.phase)}
+                              showShadow={false}
+                            />
                             <Text style={[styles.statusMsg, { color: colors.textPrimary }]} numberOfLines={2}>
                               {liveStatus.message}
                             </Text>
@@ -591,7 +629,7 @@ export default function AdvisorOverlay() {
                   <TextInput
                     value={input}
                     onChangeText={setInput}
-                    placeholder="Ask North..."
+                    placeholder={`Ask ${MASCOT_NAME}...`}
                     placeholderTextColor={colors.textMuted}
                     style={[styles.textInput, { color: colors.textPrimary }]}
                     onSubmitEditing={() => void send()}
@@ -713,7 +751,6 @@ const styles = StyleSheet.create({
   threadScroll: { flex: 1 },
   threadContent: { gap: 16, paddingBottom: 16 },
   emptyWrap: { alignItems: "center", justifyContent: "center", paddingTop: 28, gap: 10 },
-  emptyIconCircle: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   emptyTitle: { fontFamily: "Hanken Grotesk", fontSize: 17, fontWeight: "600", marginTop: 2 },
   emptySub: { fontFamily: "Inter", fontSize: 12, textAlign: "center", maxWidth: 280, lineHeight: 18 },
   suggestStack: { width: "100%", gap: 10, marginTop: 14 },

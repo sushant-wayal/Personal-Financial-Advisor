@@ -2,7 +2,8 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, PieChart, MessageCircle, DollarSign, Settings, TrendingUp, Wallet, LineChart, Layers } from "lucide-react";
+import { Home, PieChart, DollarSign, Settings, TrendingUp, Wallet, LineChart, Layers } from "lucide-react";
+import NoriMascot from "./NoriMascot";
 
 const navItems = [
     { label: "Dashboard", icon: Home, href: "/" },
@@ -12,7 +13,7 @@ const navItems = [
     { label: "Investments", icon: TrendingUp, href: "/investments" },
     { label: "Stock Intelligence", icon: LineChart, href: "/stock-intelligence" },
     { label: "IPO Intelligence", icon: Layers, href: "/ipo-intelligence" },
-    { label: "Advisor", icon: MessageCircle, href: "/advisor" },
+    { label: "Nori Advisor", icon: null, href: "/advisor" },
     { label: "Settings", icon: Settings, href: "/settings" },
 ];
 
@@ -46,7 +47,11 @@ export default function Sidebar() {
                                 }`}
                             aria-current={isActive ? "page" : undefined}
                         >
-                            <Icon size={16} className="text-muted-foreground" />
+                            {Icon ? (
+                                <Icon size={16} className="text-muted-foreground" />
+                            ) : (
+                                <NoriMascot size={20} mood={isActive ? "happy" : "idle"} showShadow={false} />
+                            )}
                             <span>{item.label}</span>
                         </Link>
                     );
