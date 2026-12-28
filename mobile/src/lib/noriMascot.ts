@@ -1,5 +1,7 @@
 // Mirrors src/services/advisorMascot.ts because Metro does not resolve files outside mobile/.
 export const MASCOT_NAME = "Nori";
+export const NORI_CELEBRATE_MS = 3500;
+export const NORI_IDLE_SLEEP_MS = 25000;
 
 export type NoriMood =
   | "idle"
@@ -17,10 +19,13 @@ export type NoriQuip = {
 };
 
 export const NORI_CHAT_QUIPS: readonly NoriQuip[] = [
-  { text: "Poke me anytime—or ask me a tough money question!", mood: "waving" },
-  { text: "I always ask before changing anything in your ledger.", mood: "happy" },
-  { text: "Try: 'Can I safely buy something big this month?'", mood: "curious" },
-  { text: "Small steady savings beat last-minute stress.", mood: "celebrating" },
+  { text: "Poke me anytime! I love showing off my moods.", mood: "waving" },
+  { text: "Ooh, thinking of asking about a big purchase?", mood: "curious" },
+  { text: "Every smart check-in is worth a little dance!", mood: "celebrating" },
+  { text: "I can crunch your cashflow, goals, and runway.", mood: "thinking" },
+  { text: "Taking a tiny power nap... wake me with a question!", mood: "sleepy" },
+  { text: "Heads up: I always ask before editing your ledger.", mood: "alert" },
+  { text: "Happy to keep your money plan calm and steady.", mood: "happy" },
 ];
 
 export function getNoriTimeMood(hour: number): NoriMood {
@@ -50,6 +55,27 @@ export function pickNextQuip(quips: readonly NoriQuip[], currentIndex: number): 
   };
 }
 
+export function getNoriMoodLabel(mood: NoriMood): string {
+  switch (mood) {
+    case "waving":
+      return "Waving";
+    case "thinking":
+      return "Thinking";
+    case "happy":
+      return "Happy";
+    case "celebrating":
+      return "Celebrating!";
+    case "alert":
+      return "Alert";
+    case "curious":
+      return "Curious";
+    case "sleepy":
+      return "Sleepy";
+    default:
+      return "Ready";
+  }
+}
+
 export function getNoriStatusMood(phase?: string | null, hasError = false): NoriMood {
   if (hasError) return "alert";
   if (phase === "done") return "celebrating";
@@ -57,4 +83,28 @@ export function getNoriStatusMood(phase?: string | null, hasError = false): Nori
     return "thinking";
   }
   return "idle";
+}
+
+export type NoriChatMoodInput = {
+  loading: boolean;
+  phase?: string | null;
+  celebrating: boolean;
+  hasError: boolean;
+  isTyping: boolean;
+  isSleepy: boolean;
+  hasThreads: boolean;
+  pokedMood?: NoriMood | null;
+  hour: number;
+};
+
+export function resolveNoriChatMood(input: NoriChatMoodInput): NoriMood {
+  if (input.loading) return getNoriStatusMood(input.phase ?? "thinking");
+  if (input.celebrating) return "celebrating";
+  if (input.hasError) return "alert";
+  if (input.isTyping) return "curious";
+  if (input.pokedMood) return input.pokedMood;
+  if (input.isSleepy) return "sleepy";
+  if (input.hasThreads) return "happy";
+  const timeMood = getNoriTimeMood(input.hour);
+  return timeMood === "sleepy" ? "sleepy" : "waving";
 }

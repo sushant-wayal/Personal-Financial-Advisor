@@ -203,9 +203,9 @@ export default function AIInsightsPreview() {
                             className="rounded-xl border border-border/70 bg-card/70 px-3 py-2.5 shadow-[0_8px_24px_rgba(8,10,18,0.18)] backdrop-blur-sm"
                         >
                             <div className="flex items-start gap-2">
-                                <div className="mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-full bg-primary/15 text-sm ring-1 ring-primary/20">
+                                <div className={cn("mt-0.5 flex flex-none items-center justify-center rounded-full bg-primary/15 text-sm ring-1 ring-primary/20", insight.type === "ai_summary" ? "h-9 w-9" : "h-6 w-6")}>
                                     {insight.type === "ai_summary" ? (
-                                        <NoriMascot size={20} mood="happy" showShadow={false} />
+                                        <NoriMascot size={32} mood="happy" showShadow={false} />
                                     ) : (
                                         getInsightEmoji(insight.type)
                                     )}

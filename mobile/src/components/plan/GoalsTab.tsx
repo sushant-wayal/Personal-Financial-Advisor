@@ -334,7 +334,7 @@ export function GoalsTab({
             style={[styles.commentaryBtn, { backgroundColor: colors.bgSurface }]}
           >
             <NoriMascot
-              size={20}
+              size={30}
               mood={aiLoading ? "thinking" : conflicts.length > 0 ? "alert" : "happy"}
               showShadow={false}
             />

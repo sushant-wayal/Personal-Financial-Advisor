@@ -27,6 +27,20 @@ const MINI_SPARK_LEFT =
 const MINI_SPARK_RIGHT =
     "M 86 17 C 86.5 20.5 88 22 91.5 22.5 C 88 23 86.5 24.5 86 28 C 85.5 24.5 84 23 80.5 22.5 C 84 22 85.5 20.5 86 17 Z";
 
+const MOOD_PALETTES: Record<
+    NoriMood,
+    { c0: string; c1: string; c2: string; c3: string; halo: string; star0: string; star1: string }
+> = {
+    idle: { c0: "#93C5FD", c1: "#7C9BFF", c2: "#A78BFA", c3: "#E68FB8", halo: "#818CF8", star0: "#FEF08A", star1: "#FBBF24" },
+    waving: { c0: "#7DD3FC", c1: "#60A5FA", c2: "#A78BFA", c3: "#F0ABFC", halo: "#38BDF8", star0: "#FEF08A", star1: "#F59E0B" },
+    thinking: { c0: "#818CF8", c1: "#7C3AED", c2: "#A78BFA", c3: "#C084FC", halo: "#A78BFA", star0: "#DDD6FE", star1: "#60A5FA" },
+    happy: { c0: "#93C5FD", c1: "#818CF8", c2: "#C084FC", c3: "#F9A8D4", halo: "#F472B6", star0: "#FEF08A", star1: "#FB7185" },
+    celebrating: { c0: "#7DD3FC", c1: "#C084FC", c2: "#F472B6", c3: "#FDE047", halo: "#FBBF24", star0: "#FEF9C3", star1: "#F59E0B" },
+    alert: { c0: "#FCD34D", c1: "#FB923C", c2: "#F87171", c3: "#FB7185", halo: "#F97316", star0: "#FED7AA", star1: "#EF4444" },
+    curious: { c0: "#67E8F9", c1: "#38BDF8", c2: "#60A5FA", c3: "#818CF8", halo: "#22D3EE", star0: "#CCFBF1", star1: "#38BDF8" },
+    sleepy: { c0: "#64748B", c1: "#6366F1", c2: "#4F46E5", c3: "#475569", halo: "#6366F1", star0: "#CBD5E1", star1: "#94A3B8" },
+};
+
 export default function NoriMascot({
     size = 48,
     mood = "idle",
@@ -92,8 +106,10 @@ export default function NoriMascot({
               ? 0.28
               : 0.48;
 
-    const starStroke = mood === "alert" ? "#F97316" : "#F59E0B";
-    const showAccents = size >= 32;
+    const palette = MOOD_PALETTES[mood];
+    const starStroke = mood === "alert" ? "#EA580C" : palette.star1;
+    const showAccents = size >= 24;
+    const showHalo = size >= 34;
     const isRightArmRaised = mood === "waving" || mood === "celebrating";
     const isLeftArmRaised = mood === "celebrating";
 
@@ -110,20 +126,37 @@ export default function NoriMascot({
         >
             <defs>
                 <linearGradient id={`nori-body-${uid}`} x1="15%" y1="12%" x2="88%" y2="88%">
-                    <stop offset="0%" stopColor="#93C5FD" />
-                    <stop offset="42%" stopColor="#7C9BFF" />
-                    <stop offset="78%" stopColor="#A78BFA" />
-                    <stop offset="100%" stopColor="#E68FB8" />
+                    <stop offset="0%" stopColor={palette.c0} />
+                    <stop offset="38%" stopColor={palette.c1} />
+                    <stop offset="75%" stopColor={palette.c2} />
+                    <stop offset="100%" stopColor={palette.c3} />
                 </linearGradient>
                 <linearGradient id={`nori-arm-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#8AB4FA" />
-                    <stop offset="100%" stopColor="#B695F8" />
+                    <stop offset="0%" stopColor={palette.c0} />
+                    <stop offset="100%" stopColor={palette.c2} />
                 </linearGradient>
                 <linearGradient id={`nori-star-${uid}`} x1="20%" y1="0%" x2="80%" y2="100%">
-                    <stop offset="0%" stopColor={mood === "alert" ? "#FED7AA" : "#FEF08A"} />
-                    <stop offset="100%" stopColor={mood === "alert" ? "#FB7185" : "#FBBF24"} />
+                    <stop offset="0%" stopColor={palette.star0} />
+                    <stop offset="100%" stopColor={palette.star1} />
                 </linearGradient>
             </defs>
+
+            {showHalo && (
+                <motion.circle
+                    cx="50"
+                    cy="54"
+                    r="42"
+                    fill={palette.halo}
+                    fillOpacity={mood === "celebrating" ? 0.2 : mood === "sleepy" ? 0.1 : 0.14}
+                    animate={
+                        shouldAnimate
+                            ? { scale: mood === "celebrating" ? [0.95, 1.08, 0.95] : [0.96, 1.03, 0.96] }
+                            : undefined
+                    }
+                    transition={{ duration: mood === "celebrating" ? 1.15 : 2.8, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    style={{ transformBox: "view-box", transformOrigin: "50px 54px" }}
+                />
+            )}
 
             {showShadow && (
                 <motion.ellipse
@@ -387,24 +420,42 @@ export default function NoriMascot({
                 )}
             </motion.g>
 
-            {/* Ambient mood sparkles (hidden when tiny for razor-clean icons) */}
+            {/* Ambient mood accents (visible from 24px+ so moods read clearly at a glance) */}
             {showAccents && (mood === "happy" || mood === "celebrating" || mood === "waving") && (
                 <>
                     <motion.path
                         d={MINI_SPARK_RIGHT}
                         fill="#FDE047"
-                        animate={shouldAnimate ? { scale: [0.85, 1.2, 0.85], opacity: [0.7, 1, 0.7] } : undefined}
-                        transition={{ duration: 1.5, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                        animate={shouldAnimate ? { scale: [0.85, 1.3, 0.85], opacity: [0.75, 1, 0.75] } : undefined}
+                        transition={{ duration: 1.3, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
                         style={{ transformBox: "view-box", transformOrigin: "86px 22.5px" }}
                     />
                     {mood === "celebrating" && (
-                        <motion.path
-                            d={MINI_SPARK_LEFT}
-                            fill="#F9A8D4"
-                            animate={shouldAnimate ? { scale: [0.8, 1.25, 0.8], opacity: [0.65, 1, 0.65] } : undefined}
-                            transition={{ duration: 1.3, delay: 0.25, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
-                            style={{ transformBox: "view-box", transformOrigin: "14px 25px" }}
-                        />
+                        <>
+                            <motion.path
+                                d={MINI_SPARK_LEFT}
+                                fill="#F9A8D4"
+                                animate={shouldAnimate ? { scale: [0.85, 1.35, 0.85], opacity: [0.75, 1, 0.75] } : undefined}
+                                transition={{ duration: 1.1, delay: 0.2, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                                style={{ transformBox: "view-box", transformOrigin: "14px 25px" }}
+                            />
+                            <motion.circle
+                                cx="20"
+                                cy="13"
+                                r="3.2"
+                                fill="#34D399"
+                                animate={shouldAnimate ? { y: [0, -5, 0], opacity: [0.5, 1, 0.5] } : undefined}
+                                transition={{ duration: 1.0, repeat: shouldAnimate ? Infinity : 0 }}
+                            />
+                            <motion.circle
+                                cx="80"
+                                cy="11"
+                                r="3"
+                                fill="#60A5FA"
+                                animate={shouldAnimate ? { y: [0, -5, 0], opacity: [0.5, 1, 0.5] } : undefined}
+                                transition={{ duration: 1.0, delay: 0.35, repeat: shouldAnimate ? Infinity : 0 }}
+                            />
+                        </>
                     )}
                 </>
             )}
@@ -412,36 +463,87 @@ export default function NoriMascot({
             {showAccents && mood === "thinking" && (
                 <>
                     <motion.circle
-                        cx="81"
-                        cy="26"
-                        r="2.4"
+                        cx="79"
+                        cy="28"
+                        r="2.6"
                         fill="#C4B5FD"
                         animate={shouldAnimate ? { opacity: [0.35, 1, 0.35], y: [0, -2, 0] } : undefined}
                         transition={{ duration: 1.2, repeat: shouldAnimate ? Infinity : 0 }}
                     />
                     <motion.circle
-                        cx="88"
-                        cy="18"
-                        r="3.4"
+                        cx="86"
+                        cy="20"
+                        r="3.8"
                         fill="#93C5FD"
                         animate={shouldAnimate ? { opacity: [0.35, 1, 0.35], y: [0, -3, 0] } : undefined}
-                        transition={{ duration: 1.2, delay: 0.35, repeat: shouldAnimate ? Infinity : 0 }}
+                        transition={{ duration: 1.2, delay: 0.28, repeat: shouldAnimate ? Infinity : 0 }}
+                    />
+                    <motion.circle
+                        cx="93"
+                        cy="11"
+                        r="4.6"
+                        fill="#DDD6FE"
+                        animate={shouldAnimate ? { opacity: [0.35, 1, 0.35], y: [0, -3, 0] } : undefined}
+                        transition={{ duration: 1.2, delay: 0.56, repeat: shouldAnimate ? Infinity : 0 }}
                     />
                 </>
             )}
 
-            {showAccents && mood === "sleepy" && (
+            {showAccents && mood === "curious" && (
                 <motion.text
-                    x="74"
+                    x="77"
                     y="27"
-                    fill="#A5B4FC"
-                    fontSize="12"
-                    fontWeight="700"
-                    animate={shouldAnimate ? { opacity: [0.3, 0.95, 0.3], y: [0, -4, 0] } : undefined}
-                    transition={{ duration: 2.6, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    fill="#22D3EE"
+                    fontSize="24"
+                    fontWeight="800"
+                    stroke="#0F172A"
+                    strokeWidth="0.6"
+                    animate={shouldAnimate ? { y: [0, -3, 0], rotate: [-6, 6, -6] } : undefined}
+                    transition={{ duration: 1.6, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    style={{ transformBox: "view-box", transformOrigin: "84px 20px" }}
                 >
-                    z
+                    ?
                 </motion.text>
+            )}
+
+            {showAccents && mood === "alert" && (
+                <motion.g
+                    animate={shouldAnimate ? { scale: [0.95, 1.18, 0.95] } : undefined}
+                    transition={{ duration: 0.85, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    style={{ transformBox: "view-box", transformOrigin: "84px 20px" }}
+                >
+                    <circle cx="84" cy="20" r="10.5" fill="#EF4444" stroke="#FEF2F2" strokeWidth="1.5" />
+                    <text x="84" y="25.5" textAnchor="middle" fill="#FFFFFF" fontSize="16" fontWeight="800">
+                        !
+                    </text>
+                </motion.g>
+            )}
+
+            {showAccents && mood === "sleepy" && (
+                <>
+                    <motion.text
+                        x="71"
+                        y="30"
+                        fill="#C7D2FE"
+                        fontSize="15"
+                        fontWeight="800"
+                        animate={shouldAnimate ? { opacity: [0.35, 1, 0.35], y: [0, -4, 0] } : undefined}
+                        transition={{ duration: 2.2, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    >
+                        z
+                    </motion.text>
+                    <motion.text
+                        x="81"
+                        y="20"
+                        fill="#A5B4FC"
+                        fontSize="20"
+                        fontWeight="800"
+                        animate={shouldAnimate ? { opacity: [0.35, 1, 0.35], y: [0, -5, 0] } : undefined}
+                        transition={{ duration: 2.2, delay: 0.6, repeat: shouldAnimate ? Infinity : 0, ease: "easeInOut" }}
+                    >
+                        Z
+                    </motion.text>
+                </>
             )}
         </svg>
     );

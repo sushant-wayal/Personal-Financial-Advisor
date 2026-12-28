@@ -50,7 +50,7 @@ export default function Sidebar() {
                             {Icon ? (
                                 <Icon size={16} className="text-muted-foreground" />
                             ) : (
-                                <NoriMascot size={20} mood={isActive ? "happy" : "idle"} showShadow={false} />
+                                <NoriMascot size={28} mood={isActive ? "happy" : "idle"} showShadow={false} />
                             )}
                             <span>{item.label}</span>
                         </Link>

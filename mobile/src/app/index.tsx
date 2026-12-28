@@ -1030,7 +1030,7 @@ export default function HomeScreen() {
             <View style={styles.sectionHead}>
               <View style={styles.rowCenter}>
                 <NoriMascot
-                  size={28}
+                  size={46}
                   mood={topInsight?.message ? "happy" : "curious"}
                   showShadow={false}
                   label="Ask Nori about your insights"

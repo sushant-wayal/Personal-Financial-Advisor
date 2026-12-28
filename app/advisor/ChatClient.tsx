@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -9,7 +9,16 @@ import type { AdvisorResponse } from "@/src/types/advisor";
 import { History, Plus } from "lucide-react";
 import ConversationSidebar from "./components/ConversationSidebar";
 import NoriMascot from "../components/NoriMascot";
-import { MASCOT_NAME, getNoriRouteQuips, getNoriStatusMood, pickNextQuip } from "@/src/services/advisorMascot";
+import {
+    MASCOT_NAME,
+    NORI_CELEBRATE_MS,
+    NORI_IDLE_SLEEP_MS,
+    getNoriMoodLabel,
+    getNoriRouteQuips,
+    getNoriStatusMood,
+    pickNextQuip,
+    resolveNoriChatMood,
+} from "@/src/services/advisorMascot";
 import { parseConversationTurns, type EnrichedConversation } from "@/src/services/aiConversation";
 
 type ChatTurn = { question: string; response: AdvisorResponse | null };
@@ -98,7 +107,7 @@ function LiveStatusPanel({ status }: { status: NonNullable<LiveStatus> }) {
             {/* Header row */}
             <div className="flex items-center gap-2.5">
                 <NoriMascot
-                    size={36}
+                    size={54}
                     mood={getNoriStatusMood(status.phase)}
                     showShadow={false}
                 />
@@ -243,6 +252,8 @@ function useStatusPoller(requestId: string | null, active: boolean): LiveStatus 
     return status;
 }
 
+const emptySubscribe = () => () => {};
+
 export default function ChatClient() {
     const [conversationId, setConversationId] = useState<string>(() => `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -252,22 +263,64 @@ export default function ChatClient() {
     const [activeRequestId, setActiveRequestId] = useState<string | null>(null);
     const [noriQuipIndex, setNoriQuipIndex] = useState(0);
     const [noriPoked, setNoriPoked] = useState(false);
+    const [celebrating, setCelebrating] = useState(false);
+    const [isSleepy, setIsSleepy] = useState(false);
     const liveRef = useRef<HTMLDivElement | null>(null);
     const inFlightRef = useRef(false);
+    const celebrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const idleSleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const hour = useSyncExternalStore(
+        emptySubscribe,
+        () => new Date().getHours(),
+        () => 14,
+    );
 
     const liveStatus = useStatusPoller(activeRequestId, loading);
     const chatQuips = getNoriRouteQuips("/advisor");
     const activeQuip = pickNextQuip(chatQuips, noriQuipIndex).quip;
     const latestTurnFailed = Boolean(threads.length && threads[threads.length - 1]?.response?.narrative?.startsWith("Error:"));
-    const headerMood = loading
-        ? getNoriStatusMood(liveStatus?.phase ?? "thinking")
-        : latestTurnFailed
-          ? "alert"
-          : threads.length > 0
-            ? "happy"
-            : noriPoked
-              ? activeQuip.mood
-              : "waving";
+    const isTyping = q.trim().length > 0;
+    const headerMood = resolveNoriChatMood({
+        loading,
+        phase: liveStatus?.phase ?? "thinking",
+        celebrating,
+        hasError: latestTurnFailed,
+        isTyping,
+        isSleepy,
+        hasThreads: threads.length > 0,
+        pokedMood: noriPoked ? activeQuip.mood : null,
+        hour,
+    });
+
+    const resetIdleSleep = useCallback(() => {
+        setIsSleepy(false);
+        if (idleSleepTimerRef.current) clearTimeout(idleSleepTimerRef.current);
+        idleSleepTimerRef.current = setTimeout(() => {
+            setIsSleepy(true);
+            setNoriPoked(false);
+        }, NORI_IDLE_SLEEP_MS);
+    }, []);
+
+    useEffect(() => {
+        idleSleepTimerRef.current = setTimeout(() => {
+            setIsSleepy(true);
+            setNoriPoked(false);
+        }, NORI_IDLE_SLEEP_MS);
+        return () => {
+            if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
+            if (idleSleepTimerRef.current) clearTimeout(idleSleepTimerRef.current);
+        };
+    }, []);
+
+    const cycleNoriMood = useCallback(() => {
+        resetIdleSleep();
+        if (noriPoked) {
+            setNoriQuipIndex((i) => i + 1);
+        } else {
+            setNoriPoked(true);
+        }
+    }, [noriPoked, resetIdleSleep]);
 
     const handleSelectConversation = useCallback((conv: EnrichedConversation) => {
         const turns = parseConversationTurns(conv.value);
@@ -289,6 +342,9 @@ export default function ChatClient() {
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
         setActiveRequestId(requestId);
+        setCelebrating(false);
+        setNoriPoked(false);
+        resetIdleSleep();
         setThreads((prev) => [...prev, { question: user, response: null }]);
         if (typeof text !== "string") {
             setQ("");
@@ -332,6 +388,12 @@ export default function ChatClient() {
                 return next;
             });
 
+            if (reply.narrative.trim() && !reply.narrative.startsWith("Error:")) {
+                setCelebrating(true);
+                if (celebrateTimerRef.current) clearTimeout(celebrateTimerRef.current);
+                celebrateTimerRef.current = setTimeout(() => setCelebrating(false), NORI_CELEBRATE_MS);
+            }
+
             if (reply.narrative.trim()) {
                 const nextThreads = [
                     ...threads,
@@ -363,8 +425,9 @@ export default function ChatClient() {
             setLoading(false);
             setActiveRequestId(null);
             inFlightRef.current = false;
+            resetIdleSleep();
         }
-    }, [q, threads, conversationId]);
+    }, [q, threads, conversationId, resetIdleSleep]);
 
     // ── Dynamic AI suggestions (cached for 12 h) ──────────────────────────────
     const SUGGESTIONS_CACHE_KEY = "web_advisor_suggestions_v1";
@@ -425,12 +488,30 @@ export default function ChatClient() {
             <Card aria-label="AI financial chat" className="flex h-[70vh] flex-col px-6 sm:px-10">
                 {/* Top toolbar */}
                 <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3 pt-2 mb-2">
-                    <div className="flex items-center gap-2">
-                        <NoriMascot size={26} mood={headerMood} showShadow={false} />
-                        <span className="flex h-2 w-2 rounded-full bg-emerald-400" />
-                        <span className="text-xs font-medium text-zinc-400">
-                            {loading ? `${MASCOT_NAME} is checking…` : threads.length ? `${threads.length} turn${threads.length > 1 ? "s" : ""}` : `${MASCOT_NAME} is ready`}
-                        </span>
+                    <div className="flex items-center gap-2.5">
+                        <NoriMascot
+                            size={42}
+                            mood={headerMood}
+                            showShadow={false}
+                            label={`Tap ${MASCOT_NAME} to cycle moods`}
+                            onClick={cycleNoriMood}
+                        />
+                        <div className="flex items-center gap-2">
+                            <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                                {getNoriMoodLabel(headerMood)}
+                            </span>
+                            <span className="text-xs font-medium text-zinc-400">
+                                {loading
+                                    ? `${MASCOT_NAME} is checking…`
+                                    : celebrating
+                                      ? "Done! Here you go!"
+                                      : isTyping
+                                        ? "Ooh, listening…"
+                                        : threads.length
+                                          ? `${threads.length} turn${threads.length > 1 ? "s" : ""}`
+                                          : `${MASCOT_NAME} is ready`}
+                            </span>
+                        </div>
                     </div>
                     <div className="flex items-center gap-2">
                         <Button
@@ -467,20 +548,17 @@ export default function ChatClient() {
                         <div className="my-6 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-5 shadow-inner">
                             <div className="mb-4 flex flex-col items-center text-center sm:flex-row sm:items-center sm:gap-4 sm:text-left">
                                 <NoriMascot
-                                    size={84}
-                                    mood={noriPoked ? activeQuip.mood : "waving"}
-                                    label={`Poke ${MASCOT_NAME} for a tip`}
-                                    onClick={() => {
-                                        if (noriPoked) {
-                                            setNoriQuipIndex((i) => i + 1);
-                                        } else {
-                                            setNoriPoked(true);
-                                        }
-                                    }}
+                                    size={124}
+                                    mood={headerMood}
+                                    label={`Poke ${MASCOT_NAME} to see moods and tips`}
+                                    onClick={cycleNoriMood}
                                 />
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                                         <span className="text-base font-semibold text-zinc-100">Hi! I&apos;m {MASCOT_NAME}</span>
+                                        <span className="rounded-full border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                                            {getNoriMoodLabel(headerMood)}
+                                        </span>
                                         {suggestionsLoading && (
                                             <span className="flex items-center gap-1.5 rounded-full bg-purple-500/10 px-2 py-0.5 text-[11px] font-medium text-purple-400">
                                                 <OrbitingLoader color="#a78bfa" /> syncing
@@ -488,13 +566,17 @@ export default function ChatClient() {
                                         )}
                                     </div>
                                     <p className="mt-1 text-xs text-zinc-300">
-                                        {noriPoked
-                                            ? activeQuip.text
-                                            : suggestionsLoading
-                                              ? "Personalizing ideas based on your latest financial snapshot…"
-                                              : suggestions.length > 0
-                                                ? "Tap me for a quick tip, or pick a live question below:"
-                                                : "Ask about a purchase, a goal deadline, cash runway, or what should move first."}
+                                        {isTyping
+                                            ? "Ooh, looks like a great question — hit send when ready!"
+                                            : noriPoked
+                                              ? activeQuip.text
+                                              : isSleepy
+                                                ? "Zzz… just resting my eyes! Start typing or tap me to wake me up."
+                                                : suggestionsLoading
+                                                  ? "Personalizing ideas based on your latest financial snapshot…"
+                                                  : suggestions.length > 0
+                                                    ? "Tap me to cycle through all my moods & tips, or pick a question below:"
+                                                    : "Ask about a purchase, a goal deadline, cash runway, or what should move first."}
                                     </p>
                                 </div>
                             </div>
@@ -534,11 +616,17 @@ export default function ChatClient() {
                             </Card>
                             {entry.response && (
                                 <div className="mt-3 space-y-3">
-                                    <div className="not-prose flex items-center gap-1.5 text-[11px] font-semibold text-indigo-300">
+                                    <div className="not-prose flex items-center gap-2 text-xs font-semibold text-indigo-300">
                                         <NoriMascot
-                                            size={22}
-                                            mood={entry.response.narrative.startsWith("Error:") ? "alert" : "happy"}
-                                            animate={false}
+                                            size={34}
+                                            mood={
+                                                entry.response.narrative.startsWith("Error:")
+                                                    ? "alert"
+                                                    : celebrating && index === threads.length - 1
+                                                      ? "celebrating"
+                                                      : "happy"
+                                            }
+                                            animate={celebrating && index === threads.length - 1}
                                             showShadow={false}
                                         />
                                         <span>{MASCOT_NAME}</span>
@@ -578,7 +666,11 @@ export default function ChatClient() {
                     <Input
                         className="w-full"
                         value={q}
-                        onChange={(e) => setQ(e.target.value)}
+                        onChange={(e) => {
+                            setQ(e.target.value);
+                            setNoriPoked(false);
+                            resetIdleSleep();
+                        }}
                         onKeyDown={(e) => {
                             if (e.key === "Enter" && !e.shiftKey) {
                                 e.preventDefault();

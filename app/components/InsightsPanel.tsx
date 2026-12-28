@@ -169,7 +169,7 @@ export default function InsightsPanel() {
                 <Card className={`border ${getInsightColor(aiInsight.type)}`}>
                     <CardHeader>
                         <div className="flex items-center gap-2.5">
-                            <NoriMascot size={36} mood="happy" showShadow={false} />
+                            <NoriMascot size={54} mood="happy" showShadow={false} />
                             <div>
                                 <CardTitle className="text-base">Nori&apos;s Summary</CardTitle>
                                 <CardDescription>Personalized analysis from your transactions</CardDescription>

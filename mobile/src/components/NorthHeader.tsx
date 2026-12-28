@@ -70,7 +70,7 @@ export function NorthHeader({
           >
             <GeminiBorderRing radius={18} gradientId="northAskRing">
               <View style={[styles.askPill, { backgroundColor: colors.bgSurface }]}>
-                <NoriMascot size={24} mood={isAdvisorOpen ? "happy" : "idle"} showShadow={false} />
+                <NoriMascot size={32} mood={isAdvisorOpen ? "happy" : "idle"} showShadow={false} />
                 <Text style={[styles.askLabel, { color: colors.textPrimary }]}>Ask Nori</Text>
               </View>
             </GeminiBorderRing>
@@ -186,10 +186,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   askPill: {
-    height: 36,
-    paddingLeft: 8,
-    paddingRight: 13,
-    borderRadius: 18,
+    height: 40,
+    paddingLeft: 6,
+    paddingRight: 12,
+    borderRadius: 20,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,

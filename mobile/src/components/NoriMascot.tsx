@@ -34,6 +34,20 @@ const MINI_SPARK_LEFT =
 const MINI_SPARK_RIGHT =
   "M 86 17 C 86.5 20.5 88 22 91.5 22.5 C 88 23 86.5 24.5 86 28 C 85.5 24.5 84 23 80.5 22.5 C 84 22 85.5 20.5 86 17 Z";
 
+const MOOD_PALETTES: Record<
+  NoriMood,
+  { c0: string; c1: string; c2: string; c3: string; halo: string; star0: string; star1: string }
+> = {
+  idle: { c0: "#93C5FD", c1: "#7C9BFF", c2: "#A78BFA", c3: "#E68FB8", halo: "#818CF8", star0: "#FEF08A", star1: "#FBBF24" },
+  waving: { c0: "#7DD3FC", c1: "#60A5FA", c2: "#A78BFA", c3: "#F0ABFC", halo: "#38BDF8", star0: "#FEF08A", star1: "#F59E0B" },
+  thinking: { c0: "#818CF8", c1: "#7C3AED", c2: "#A78BFA", c3: "#C084FC", halo: "#A78BFA", star0: "#DDD6FE", star1: "#60A5FA" },
+  happy: { c0: "#93C5FD", c1: "#818CF8", c2: "#C084FC", c3: "#F9A8D4", halo: "#F472B6", star0: "#FEF08A", star1: "#FB7185" },
+  celebrating: { c0: "#7DD3FC", c1: "#C084FC", c2: "#F472B6", c3: "#FDE047", halo: "#FBBF24", star0: "#FEF9C3", star1: "#F59E0B" },
+  alert: { c0: "#FCD34D", c1: "#FB923C", c2: "#F87171", c3: "#FB7185", halo: "#F97316", star0: "#FED7AA", star1: "#EF4444" },
+  curious: { c0: "#67E8F9", c1: "#38BDF8", c2: "#60A5FA", c3: "#818CF8", halo: "#22D3EE", star0: "#CCFBF1", star1: "#38BDF8" },
+  sleepy: { c0: "#64748B", c1: "#6366F1", c2: "#4F46E5", c3: "#475569", halo: "#6366F1", star0: "#CBD5E1", star1: "#94A3B8" },
+};
+
 export function NoriMascot({
   size = 48,
   mood = "idle",
@@ -178,10 +192,12 @@ export function NoriMascot({
         ? 0.28
         : 0.48;
 
+  const palette = MOOD_PALETTES[mood];
   const isRightArmRaised = mood === "waving" || mood === "celebrating";
   const isLeftArmRaised = mood === "celebrating";
-  const showAccents = size >= 32;
-  const starStroke = mood === "alert" ? "#F97316" : "#F59E0B";
+  const showAccents = size >= 24;
+  const showHalo = size >= 34;
+  const starStroke = mood === "alert" ? "#EA580C" : palette.star1;
 
   const artwork = (
     <Animated.View
@@ -199,20 +215,30 @@ export function NoriMascot({
       <Svg width={size} height={size} viewBox="0 0 100 100" fill="none">
         <Defs>
           <LinearGradient id={`noriBody${uid}`} x1="15%" y1="12%" x2="88%" y2="88%">
-            <Stop offset="0%" stopColor="#93C5FD" />
-            <Stop offset="42%" stopColor="#7C9BFF" />
-            <Stop offset="78%" stopColor="#A78BFA" />
-            <Stop offset="100%" stopColor="#E68FB8" />
+            <Stop offset="0%" stopColor={palette.c0} />
+            <Stop offset="38%" stopColor={palette.c1} />
+            <Stop offset="75%" stopColor={palette.c2} />
+            <Stop offset="100%" stopColor={palette.c3} />
           </LinearGradient>
           <LinearGradient id={`noriArm${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-            <Stop offset="0%" stopColor="#8AB4FA" />
-            <Stop offset="100%" stopColor="#B695F8" />
+            <Stop offset="0%" stopColor={palette.c0} />
+            <Stop offset="100%" stopColor={palette.c2} />
           </LinearGradient>
           <LinearGradient id={`noriStar${uid}`} x1="20%" y1="0%" x2="80%" y2="100%">
-            <Stop offset="0%" stopColor={mood === "alert" ? "#FED7AA" : "#FEF08A"} />
-            <Stop offset="100%" stopColor={mood === "alert" ? "#FB7185" : "#FBBF24"} />
+            <Stop offset="0%" stopColor={palette.star0} />
+            <Stop offset="100%" stopColor={palette.star1} />
           </LinearGradient>
         </Defs>
+
+        {showHalo ? (
+          <Circle
+            cx="50"
+            cy="54"
+            r="42"
+            fill={palette.halo}
+            fillOpacity={mood === "celebrating" ? 0.22 : mood === "sleepy" ? 0.1 : 0.15}
+          />
+        ) : null}
 
         {showShadow ? (
           <Ellipse cx="50" cy="91" rx="21" ry="4" fill="#0F172A" fillOpacity={0.28} />
@@ -370,25 +396,52 @@ export function NoriMascot({
           <Path d="M 46.2 61.4 Q 50 65.4 53.8 61.4" stroke="#1E1B4B" strokeWidth="2.3" strokeLinecap="round" />
         )}
 
-        {/* Ambient accents at larger sizes */}
+        {/* Ambient mood accents (visible from 24px+ so moods read clearly) */}
         {showAccents && (mood === "happy" || mood === "celebrating" || mood === "waving") ? (
           <>
             <Path d={MINI_SPARK_RIGHT} fill="#FDE047" />
-            {mood === "celebrating" ? <Path d={MINI_SPARK_LEFT} fill="#F9A8D4" /> : null}
+            {mood === "celebrating" ? (
+              <>
+                <Path d={MINI_SPARK_LEFT} fill="#F9A8D4" />
+                <Circle cx="20" cy="13" r="3.2" fill="#34D399" />
+                <Circle cx="80" cy="11" r="3" fill="#60A5FA" />
+              </>
+            ) : null}
           </>
         ) : null}
 
         {showAccents && mood === "thinking" ? (
           <>
-            <Circle cx="81" cy="26" r="2.4" fill="#C4B5FD" />
-            <Circle cx="88" cy="18" r="3.4" fill="#93C5FD" />
+            <Circle cx="79" cy="28" r="2.6" fill="#C4B5FD" />
+            <Circle cx="86" cy="20" r="3.8" fill="#93C5FD" />
+            <Circle cx="93" cy="11" r="4.6" fill="#DDD6FE" />
+          </>
+        ) : null}
+
+        {showAccents && mood === "curious" ? (
+          <SvgText x="77" y="27" fill="#22D3EE" fontSize="24" fontWeight="800">
+            ?
+          </SvgText>
+        ) : null}
+
+        {showAccents && mood === "alert" ? (
+          <>
+            <Circle cx="84" cy="20" r="10.5" fill="#EF4444" stroke="#FEF2F2" strokeWidth="1.5" />
+            <SvgText x="84" y="25.5" textAnchor="middle" fill="#FFFFFF" fontSize="16" fontWeight="800">
+              !
+            </SvgText>
           </>
         ) : null}
 
         {showAccents && mood === "sleepy" ? (
-          <SvgText x="74" y="27" fill="#A5B4FC" fontSize="12" fontWeight="700">
-            z
-          </SvgText>
+          <>
+            <SvgText x="71" y="30" fill="#C7D2FE" fontSize="15" fontWeight="800">
+              z
+            </SvgText>
+            <SvgText x="81" y="20" fill="#A5B4FC" fontSize="20" fontWeight="800">
+              Z
+            </SvgText>
+          </>
         ) : null}
       </Svg>
     </Animated.View>

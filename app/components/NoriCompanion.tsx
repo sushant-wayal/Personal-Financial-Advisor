@@ -9,6 +9,7 @@ import NoriMascot from "./NoriMascot";
 import {
     MASCOT_NAME,
     getNoriGreeting,
+    getNoriMoodLabel,
     getNoriRouteQuips,
     getNoriTimeMood,
     pickNextQuip,
@@ -44,7 +45,7 @@ export default function NoriCompanion() {
                 aria-label={`Wake up ${MASCOT_NAME}`}
                 className="fixed bottom-24 right-3 z-30 flex items-center gap-1 rounded-full border border-indigo-400/30 bg-card/90 px-2 py-1 text-[11px] font-medium text-foreground shadow-lg backdrop-blur-md transition hover:border-indigo-400/60 lg:bottom-6 lg:right-5"
             >
-                <NoriMascot size={24} mood="sleepy" showShadow={false} />
+                <NoriMascot size={36} mood="sleepy" showShadow={false} />
                 <span className="hidden sm:inline">{MASCOT_NAME}</span>
             </button>
         );
@@ -110,12 +111,12 @@ export default function NoriCompanion() {
             </AnimatePresence>
 
             <div className="relative">
-                <span className="pointer-events-none absolute -top-1.5 right-0 rounded-full border border-indigo-300/40 bg-card/95 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-indigo-300 shadow">
-                    {open ? "Hi!" : "Ask"}
+                <span className="pointer-events-none absolute -top-2 right-0 z-10 rounded-full border border-indigo-300/40 bg-card/95 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-indigo-300 shadow">
+                    {open ? getNoriMoodLabel(quip.mood) : "Ask"}
                 </span>
-                <div className="rounded-full border border-indigo-400/35 bg-card/90 p-1 shadow-[0_10px_30px_rgba(99,102,241,0.28)] backdrop-blur-md transition hover:scale-105 hover:border-indigo-400/70">
+                <div className="rounded-full border border-indigo-400/35 bg-card/90 p-1.5 shadow-[0_12px_32px_rgba(99,102,241,0.3)] backdrop-blur-md transition hover:scale-105 hover:border-indigo-400/70">
                     <NoriMascot
-                        size={52}
+                        size={72}
                         mood={open ? quip.mood : restingMood}
                         label={open ? `Tap ${MASCOT_NAME} for another tip` : `Say hi to ${MASCOT_NAME}`}
                         onClick={() => {

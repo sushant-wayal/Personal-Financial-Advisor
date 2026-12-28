@@ -41,7 +41,7 @@ export default function MobileNav() {
                             {Icon ? (
                                 <Icon size={18} className={isActive ? "text-foreground" : "text-muted-foreground"} />
                             ) : (
-                                <NoriMascot size={22} mood={isActive ? "happy" : "idle"} showShadow={false} />
+                                <NoriMascot size={28} mood={isActive ? "happy" : "idle"} showShadow={false} />
                             )}
                             <span className="leading-none">{item.label}</span>
                         </Link>

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
     getNoriGreeting,
+    getNoriMoodLabel,
     getNoriRouteQuips,
     getNoriStatusMood,
     getNoriTimeMood,
     pickNextQuip,
+    resolveNoriChatMood,
 } from "./advisorMascot";
 
 describe("advisorMascot", () => {
@@ -52,5 +54,29 @@ describe("advisorMascot", () => {
         expect(getNoriStatusMood("done")).toBe("celebrating");
         expect(getNoriStatusMood("thinking", true)).toBe("alert");
         expect(getNoriStatusMood(null)).toBe("idle");
+    });
+
+    it("resolves chat moods across celebrating, curious, sleepy, alert, and poked states", () => {
+        const base = {
+            loading: false,
+            phase: null,
+            celebrating: false,
+            hasError: false,
+            isTyping: false,
+            isSleepy: false,
+            hasThreads: false,
+            pokedMood: null,
+            hour: 14,
+        };
+        expect(resolveNoriChatMood(base)).toBe("waving");
+        expect(resolveNoriChatMood({ ...base, hour: 1 })).toBe("sleepy");
+        expect(resolveNoriChatMood({ ...base, isSleepy: true })).toBe("sleepy");
+        expect(resolveNoriChatMood({ ...base, isTyping: true, isSleepy: true })).toBe("curious");
+        expect(resolveNoriChatMood({ ...base, loading: true, phase: "querying" })).toBe("thinking");
+        expect(resolveNoriChatMood({ ...base, celebrating: true, hasThreads: true })).toBe("celebrating");
+        expect(resolveNoriChatMood({ ...base, hasError: true, isTyping: true })).toBe("alert");
+        expect(resolveNoriChatMood({ ...base, hasThreads: true })).toBe("happy");
+        expect(resolveNoriChatMood({ ...base, pokedMood: "curious" })).toBe("curious");
+        expect(getNoriMoodLabel("celebrating")).toBe("Celebrating!");
     });
 });

@@ -276,7 +276,7 @@ export default function InsightsScreen() {
             <TonalCard style={[styles.summaryCard, { overflow: "hidden" }]}>
               <GeminiAmbientGlow pulse={generating} style={{ height: 150 }} />
               <View style={styles.summaryHead}>
-                <NoriMascot size={28} mood={generating ? "thinking" : "happy"} showShadow={false} />
+                <NoriMascot size={48} mood={generating ? "thinking" : "happy"} showShadow={false} />
                 <Text style={[styles.summaryTitle, { color: colors.textPrimary }]}>Nori&apos;s Summary</Text>
               </View>
               <View style={{ gap: 10 }}>
