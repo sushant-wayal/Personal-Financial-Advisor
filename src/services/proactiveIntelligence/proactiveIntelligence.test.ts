@@ -3,6 +3,7 @@ import { runDailyProactiveIntelligence } from "./index";
 import * as investmentEngineService from "../investmentEngine";
 import * as stockRecService from "../stockRecommendations";
 import * as ipoRecService from "../ipoRecommendations";
+import * as paperTradingService from "../paperTrading";
 import * as notifierService from "./notifier";
 
 vi.mock("../marketData", () => ({
@@ -20,6 +21,10 @@ vi.mock("../ipoRecommendations", () => ({
 
 vi.mock("../investmentEngine", () => ({
   getOrGenerateInvestmentSuggestion: vi.fn(),
+}));
+
+vi.mock("../paperTrading", () => ({
+  syncPaperPortfolioWithMarketBars: vi.fn().mockResolvedValue({ totalEquity: 100000 }),
 }));
 
 vi.mock("./notifier", () => ({
@@ -120,6 +125,7 @@ describe("Proactive Intelligence Orchestrator", () => {
     expect(report.stockBuyCount).toBe(1);
     expect(report.bestIpoSymbol).toBe("WAAREE");
     expect(notifierService.dispatchDirectNotification).toHaveBeenCalledTimes(1);
+    expect(paperTradingService.syncPaperPortfolioWithMarketBars).toHaveBeenCalledTimes(1);
     expect(report.notificationDispatched).toBe(true);
   });
 

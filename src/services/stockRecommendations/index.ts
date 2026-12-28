@@ -175,12 +175,14 @@ export async function generateDailyRecommendations(options?: {
       continue;
     }
 
-    // Load recent bars for indicator calculation (last 200 days)
-    const rawBars = await prisma.stockMarketBar.findMany({
-      where: { symbol: screen.symbol },
-      orderBy: { date: "asc" },
-      take: 220,
-    });
+    // Load most recent bars for indicator calculation (last 220 trading days)
+    const rawBars = (
+      await prisma.stockMarketBar.findMany({
+        where: { symbol: screen.symbol },
+        orderBy: { date: "desc" },
+        take: 220,
+      })
+    ).reverse();
 
     if (rawBars.length < 50) {
       rejections.push({
@@ -698,10 +700,11 @@ export async function generateDailyRecommendations(options?: {
   });
   const investedSymbols = new Set(existingInvestedItems.map((i) => i.symbol.toUpperCase()));
 
-  for (const rec of allRecommendations) {
-    if (investedSymbols.has(rec.symbol.toUpperCase())) {
-      continue;
-    }
+  const newRecommendations = allRecommendations.filter(
+    (rec) => !investedSymbols.has(rec.symbol.toUpperCase()),
+  );
+
+  for (const rec of newRecommendations) {
     await prisma.stockRecommendationItem.create({
       data: {
         runId: savedRun.id,
@@ -726,7 +729,7 @@ export async function generateDailyRecommendations(options?: {
       MOMENTUM: STRATEGY_CONFIGS.MOMENTUM.version,
       RELATIVE_STRENGTH: STRATEGY_CONFIGS.RELATIVE_STRENGTH.version,
     },
-    recommendations: allRecommendations,
+    recommendations: newRecommendations,
     candidateCount: symbolsToAnalyze.length,
     eligibleCount: eligibleCandidates.length,
     rejections,

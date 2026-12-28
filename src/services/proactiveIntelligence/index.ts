@@ -13,6 +13,7 @@
 import { getOrGenerateInvestmentSuggestion } from "../investmentEngine";
 import { generateDailyRecommendations } from "../stockRecommendations";
 import { generateDailyIpoRecommendations } from "../ipoRecommendations";
+import { syncPaperPortfolioWithMarketBars } from "../paperTrading";
 import { fetchUniverseData, isStockTradingDay } from "../marketData";
 import { DEFAULT_UNIVERSE_SYMBOLS } from "../../config/stockEngineDefaults";
 import {
@@ -46,9 +47,15 @@ export async function runDailyProactiveIntelligence(options?: {
       console.warn("[proactiveIntelligence] Market data sync notice:", err);
     }
 
-    stockRun = await generateDailyRecommendations();
+    stockRun = await generateDailyRecommendations({ forceRerun: true });
     stockBuys = stockRun.recommendations.filter((r: any) => r.type === "BUY");
     stockSells = stockRun.recommendations.filter((r: any) => r.type === "SELL");
+
+    try {
+      await syncPaperPortfolioWithMarketBars();
+    } catch (err) {
+      console.warn("[proactiveIntelligence] Paper portfolio sync notice:", err);
+    }
   } else {
     console.info(`[proactiveIntelligence] Stock market closed today (${tradingDayCheck.reason}). Skipping stock pre-computation.`);
   }

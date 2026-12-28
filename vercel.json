@@ -73,12 +73,8 @@
       "schedule": "0 0 * * *"
     },
     {
-      "path": "/api/cron/stock-intelligence",
-      "schedule": "0 11 * * 1-5"
-    },
-    {
       "path": "/api/cron/proactive-intelligence",
-      "schedule": "45 3 * * 1-5"
+      "schedule": "0 11 * * 1-5"
     }
   ]
 }
