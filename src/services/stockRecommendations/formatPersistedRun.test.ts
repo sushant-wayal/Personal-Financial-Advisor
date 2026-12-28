@@ -547,7 +547,7 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     // Once fully exited (not in liveStocks) -> stale past BUY is hidden
     expect(mergeCrossSessionInvestedItems([], [thursdayEternalBuy], [])).toHaveLength(0);
 
-    // Works through formatPersistedRun end-to-end
+    // Works through formatPersistedRun end-to-end (consolidates INVESTED BUY rows for same symbol)
     const run = formatPersistedRun(
       {
         id: "run-mon",
@@ -574,10 +574,73 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     expect(run.recommendations.map((r) => r.id)).toEqual([
       "item-mon-eternal",
       "item-mon-icici",
-      "item-thu-eternal",
-      "item-old-eternal",
     ]);
-    expect(run.recommendations[2].status).toBe("INVESTED");
+    const consolidated = run.recommendations[0] as any;
+    expect(consolidated.status).toBe("INVESTED");
+    // 4 (mon @ 340 = 1360) + 3 (thu = 1000) + 2? (older had qty 3 = 1000) -> qty 10, invested 3360, avg 336
+    expect(consolidated.quantity).toBe(10);
+    expect(consolidated.investedAmount).toBe(3360);
+    expect(consolidated.executedPrice).toBe(336);
+  });
+
+  it("never merges a PENDING BUY with an INVESTED BUY for the same symbol", () => {
+    const run = formatPersistedRun({
+      id: "run-mixed",
+      marketSessionDate: new Date("2026-12-28T00:00:00.000Z"),
+      marketRegime: "NEUTRAL",
+      financialPhase: "EF_BUILDING",
+      capitalAllocation: "{}",
+      dataQuality: "VALID",
+      strategyVersions: "{}",
+      candidateCount: 2,
+      eligibleCount: 2,
+      rejections: "[]",
+      warnings: "[]",
+      aiExplanation: null,
+      status: "COMPLETE",
+      pipelineDurationMs: 100,
+      createdAt: new Date("2026-12-28T04:40:00.000Z"),
+      items: [
+        {
+          id: "item-inv",
+          symbol: "ETERNAL",
+          exchange: "NSE",
+          type: "BUY",
+          status: "INVESTED",
+          investedAt: new Date("2026-12-28T03:40:00.000Z"),
+          investedAmount: 1200,
+          detail: JSON.stringify({
+            type: "BUY",
+            symbol: "ETERNAL",
+            exchange: "NSE",
+            status: "INVESTED",
+            quantity: 3,
+            entryPrice: 400,
+            executedPrice: 400,
+            brokerage: 7,
+            totalDeduction: 1207,
+          }),
+        },
+        {
+          id: "item-pend",
+          symbol: "ETERNAL",
+          exchange: "NSE",
+          type: "BUY",
+          status: "PENDING",
+          detail: JSON.stringify({
+            type: "BUY",
+            symbol: "ETERNAL",
+            exchange: "NSE",
+            status: "PENDING",
+            quantity: 4,
+            entryPrice: 405,
+          }),
+        },
+      ],
+    });
+    expect(run.recommendations.map((r) => r.id)).toEqual(["item-inv", "item-pend"]);
+    expect((run.recommendations[0] as any).quantity).toBe(3);
+    expect((run.recommendations[1] as any).quantity).toBe(4);
   });
 
   describe("getCrossSessionInvestedItems — lifecycle filter", () => {

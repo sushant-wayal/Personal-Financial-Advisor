@@ -831,8 +831,110 @@ export function mergeCrossSessionInvestedItems(
 }
 
 /**
- * Format a persisted database run record to a domain RecommendationRun.
+ * Merge multiple INVESTED BUY items for the same symbol into one consolidated
+ * display entry with summed quantities/amounts and weighted-average prices.
+ * Leaves database rows untouched and never merges PENDING BUY items.
  */
+export function consolidateInvestedBuys(recommendations: Recommendation[]): Recommendation[] {
+  const round2 = (n: number) => Number(n.toFixed(2));
+  const groups = new Map<string, BuyRecommendation[]>();
+
+  for (const rec of recommendations) {
+    if (rec.type === "BUY" && rec.status === "INVESTED") {
+      const sym = rec.symbol.toUpperCase();
+      const list = groups.get(sym) ?? [];
+      list.push(rec);
+      groups.set(sym, list);
+    }
+  }
+
+  const emitted = new Set<string>();
+  const result: Recommendation[] = [];
+
+  for (const rec of recommendations) {
+    if (rec.type !== "BUY" || rec.status !== "INVESTED") {
+      result.push(rec);
+      continue;
+    }
+
+    const sym = rec.symbol.toUpperCase();
+    if (emitted.has(sym)) continue;
+    emitted.add(sym);
+
+    const group = groups.get(sym) ?? [rec];
+    if (group.length === 1) {
+      result.push(group[0]);
+      continue;
+    }
+
+    const sorted = [...group].sort((a, b) => {
+      const ta = a.investedAt ? new Date(a.investedAt).getTime() : 0;
+      const tb = b.investedAt ? new Date(b.investedAt).getTime() : 0;
+      return tb - ta;
+    });
+    const base = sorted[0];
+
+    let totalQty = 0;
+    let totalInvested = 0;
+    let totalEstimatedCapital = 0;
+    let weightedEntrySum = 0;
+    let totalBrokerage = 0;
+    let hasBrokerage = false;
+    let totalEstimatedCosts = 0;
+    let hasEstimatedCosts = false;
+    let totalDeduction = 0;
+    let hasDeduction = false;
+
+    for (const item of sorted) {
+      const recExtra = item as BuyRecommendation & {
+        executedPrice?: number;
+        tradeValue?: number;
+        brokerage?: number;
+        totalDeduction?: number;
+      };
+      const qty = Number(item.quantity || 0);
+      const itemInvested = Number(
+        item.investedAmount ?? recExtra.tradeValue ?? item.estimatedCapital ?? (recExtra.executedPrice ?? item.entryPrice ?? 0) * qty,
+      );
+      const itemEntry = Number(item.entryPrice ?? recExtra.executedPrice ?? 0);
+
+      totalQty += qty;
+      totalInvested += itemInvested;
+      totalEstimatedCapital += Number(item.estimatedCapital ?? itemInvested);
+      weightedEntrySum += itemEntry * qty;
+
+      if (recExtra.brokerage != null) {
+        totalBrokerage += Number(recExtra.brokerage);
+        hasBrokerage = true;
+      }
+      if (item.estimatedCosts != null) {
+        totalEstimatedCosts += Number(item.estimatedCosts);
+        hasEstimatedCosts = true;
+      }
+      if (recExtra.totalDeduction != null) {
+        totalDeduction += Number(recExtra.totalDeduction);
+        hasDeduction = true;
+      }
+    }
+
+    const weightedAvgExecuted = totalQty > 0 ? round2(totalInvested / totalQty) : undefined;
+    const weightedAvgEntry = totalQty > 0 ? round2(weightedEntrySum / totalQty) : base.entryPrice;
+
+    result.push({
+      ...base,
+      quantity: totalQty,
+      entryPrice: weightedAvgEntry,
+      investedAmount: round2(totalInvested),
+      estimatedCapital: round2(totalEstimatedCapital),
+      ...(weightedAvgExecuted !== undefined ? { executedPrice: weightedAvgExecuted, tradeValue: round2(totalInvested) } : {}),
+      ...(hasBrokerage ? { brokerage: round2(totalBrokerage) } : {}),
+      ...(hasEstimatedCosts ? { estimatedCosts: round2(totalEstimatedCosts) } : {}),
+      ...(hasDeduction ? { totalDeduction: round2(totalDeduction) } : {}),
+    } as Recommendation);
+  }
+
+  return result;
+}
 export function formatPersistedRun(
   record: {
     id: string;
@@ -866,7 +968,7 @@ export function formatPersistedRun(
     ? mergeCrossSessionInvestedItems(record.items || [], extraInvestedItems, liveStocks)
     : (record.items || []);
 
-  const recommendations: Recommendation[] = sourceItems
+  const rawRecommendations: Recommendation[] = sourceItems
     .map((item): Recommendation | null => {
       const liveStock = liveStocks !== undefined
         ? liveStocks.find((s) => s.symbol.toUpperCase() === item.symbol.toUpperCase() && s.currentQuantity > 0)
@@ -937,6 +1039,8 @@ export function formatPersistedRun(
       }
     })
     .filter((rec): rec is Recommendation => rec !== null);
+
+  const recommendations = consolidateInvestedBuys(rawRecommendations);
 
   let capitalAllocation: CapitalAllocation;
   if (liveCapitalAllocation) {
