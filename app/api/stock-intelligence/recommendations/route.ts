@@ -4,6 +4,7 @@ import { DATA_FRESHNESS_CONFIG } from "../../../../src/config/stockEngineDefault
 import {
   generateDailyRecommendations,
   formatPersistedRun,
+  getCrossSessionInvestedItems,
 } from "../../../../src/services/stockRecommendations";
 import { calculateCapitalAllocation } from "../../../../src/services/stockRisk";
 import { detectMarketRegime } from "../../../../src/services/stockAnalysis/regime";
@@ -31,7 +32,11 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      return NextResponse.json({ ok: true, run: formatPersistedRun(run, undefined, liveStocks) });
+      const extraInvestedItems = await getCrossSessionInvestedItems(run.id);
+      return NextResponse.json({
+        ok: true,
+        run: formatPersistedRun(run, undefined, liveStocks, extraInvestedItems),
+      });
     }
 
     // Otherwise fetch the latest run
@@ -55,9 +60,10 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      const extraInvestedItems = await getCrossSessionInvestedItems(latestRun.id);
       return NextResponse.json({
         ok: true,
-        run: formatPersistedRun(latestRun, liveCapitalAllocation, liveStocks),
+        run: formatPersistedRun(latestRun, liveCapitalAllocation, liveStocks, extraInvestedItems),
       });
     }
 

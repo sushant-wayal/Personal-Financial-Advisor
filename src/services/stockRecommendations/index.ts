@@ -76,12 +76,10 @@ export async function generateDailyRecommendations(options?: {
   });
 
   if (existingRun) {
-    const hasInvestedItems = existingRun.items.some((i) => i.status === "INVESTED");
-    // Once a user has executed/invested in a daily recommendation, the daily plan is locked
-    // for that entire market session date to maintain strict single-session trading discipline
-    // and prevent overtrading or contradictory suggestions later in the day.
-    // Furthermore, on non-trading days (weekends or exchange holidays), do not rerun closed sessions.
-    if (!options?.forceRerun || hasInvestedItems || !tradingDayCheck.isTradingDay) {
+    // On non-trading days (weekends or exchange holidays) or when forceRerun is false,
+    // return the persisted run as-is. Otherwise re-evaluate independently from today's
+    // market state, deployable budget, and existing holdings.
+    if (!options?.forceRerun || !tradingDayCheck.isTradingDay) {
       return formatPersistedRun(existingRun);
     }
   }
@@ -739,6 +737,79 @@ export async function generateDailyRecommendations(options?: {
   };
 }
 
+type PersistedRecommendationItem = {
+  id: string;
+  symbol: string;
+  exchange: string;
+  type: string;
+  detail: string;
+  status?: string;
+  investedAt?: Date | null;
+  investedAmount?: number | null;
+};
+
+/**
+ * Fetch INVESTED BUY items from other runs so executed buys remain visible
+ * across sessions until they transition to HOLD/SELL or are exited.
+ */
+export async function getCrossSessionInvestedItems(
+  excludeRunId: string,
+): Promise<PersistedRecommendationItem[]> {
+  return prisma.stockRecommendationItem.findMany({
+    where: {
+      runId: { not: excludeRunId },
+      type: "BUY",
+      status: "INVESTED",
+    },
+    orderBy: [{ investedAt: "desc" }, { createdAt: "desc" }],
+  });
+}
+
+/**
+ * Keep past INVESTED BUY items visible when the stock is still held and has not
+ * yet transitioned to HOLD or SELL in the current run. Deduplicates by symbol
+ * (keeping the most recently invested item per symbol).
+ */
+export function mergeCrossSessionInvestedItems(
+  currentItems: PersistedRecommendationItem[],
+  pastInvestedItems: PersistedRecommendationItem[],
+  liveStocks?: Array<{ symbol: string; currentQuantity: number }>,
+): PersistedRecommendationItem[] {
+  const existingIds = new Set(currentItems.map((i) => i.id));
+  const transitionedSymbols = new Set(
+    currentItems
+      .filter((i) => i.type === "HOLD" || i.type === "SELL")
+      .map((i) => i.symbol.toUpperCase()),
+  );
+  const currentInvestedBuySymbols = new Set(
+    currentItems
+      .filter((i) => i.type === "BUY" && i.status === "INVESTED")
+      .map((i) => i.symbol.toUpperCase()),
+  );
+  const heldSymbols = liveStocks !== undefined
+    ? new Set(liveStocks.filter((s) => s.currentQuantity > 0).map((s) => s.symbol.toUpperCase()))
+    : null;
+
+  const addedSymbols = new Set<string>();
+  const merged = [...currentItems];
+
+  for (const item of pastInvestedItems) {
+    if (item.type !== "BUY" || item.status !== "INVESTED") continue;
+    if (existingIds.has(item.id)) continue;
+
+    const sym = item.symbol.toUpperCase();
+    // Hide stale BUY once it has transitioned to HOLD/SELL or position is closed
+    if (transitionedSymbols.has(sym)) continue;
+    if (heldSymbols !== null && !heldSymbols.has(sym)) continue;
+    if (currentInvestedBuySymbols.has(sym) || addedSymbols.has(sym)) continue;
+
+    addedSymbols.add(sym);
+    merged.push(item);
+  }
+
+  return merged;
+}
+
 /**
  * Format a persisted database run record to a domain RecommendationRun.
  */
@@ -759,16 +830,7 @@ export function formatPersistedRun(
     status: string;
     pipelineDurationMs: number;
     createdAt: Date;
-    items: Array<{
-      id: string;
-      symbol: string;
-      exchange: string;
-      type: string;
-      detail: string;
-      status?: string;
-      investedAt?: Date | null;
-      investedAmount?: number | null;
-    }>;
+    items: Array<PersistedRecommendationItem>;
   },
   liveCapitalAllocation?: CapitalAllocation,
   liveStocks?: Array<{
@@ -778,8 +840,13 @@ export function formatPersistedRun(
     avgBuyPrice?: number | null;
     investedAmount?: number | null;
   }>,
+  extraInvestedItems?: Array<PersistedRecommendationItem>,
 ): RecommendationRun {
-  const recommendations: Recommendation[] = (record.items || [])
+  const sourceItems = extraInvestedItems?.length
+    ? mergeCrossSessionInvestedItems(record.items || [], extraInvestedItems, liveStocks)
+    : (record.items || []);
+
+  const recommendations: Recommendation[] = sourceItems
     .map((item): Recommendation | null => {
       const liveStock = liveStocks !== undefined
         ? liveStocks.find((s) => s.symbol.toUpperCase() === item.symbol.toUpperCase() && s.currentQuantity > 0)

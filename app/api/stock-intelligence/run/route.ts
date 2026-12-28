@@ -4,6 +4,7 @@ import { DATA_FRESHNESS_CONFIG } from "../../../../src/config/stockEngineDefault
 import {
   generateDailyRecommendations,
   formatPersistedRun,
+  getCrossSessionInvestedItems,
 } from "../../../../src/services/stockRecommendations";
 import { isStockTradingDay } from "../../../../src/services/marketData";
 
@@ -30,15 +31,6 @@ export async function POST(req: NextRequest) {
       include: { items: true },
     });
 
-    if (existingRun && existingRun.items.some((i) => i.status === "INVESTED")) {
-      return NextResponse.json({
-        ok: true,
-        message: "Today's recommendation plan is active with executed trades. Daily session plan is locked to prevent overtrading.",
-        run: formatPersistedRun(existingRun, undefined, liveStocks),
-        isSessionLocked: true,
-      });
-    }
-
     // Check whether today is a stock trading day (Monday-Friday and not an exchange holiday)
     const tradingDayCheck = isStockTradingDay(new Date());
     if (!tradingDayCheck.isTradingDay) {
@@ -46,20 +38,36 @@ export async function POST(req: NextRequest) {
         orderBy: { marketSessionDate: "desc" },
         include: { items: true },
       });
+      const extraInvestedItems = latestRun
+        ? await getCrossSessionInvestedItems(latestRun.id)
+        : undefined;
 
       return NextResponse.json({
         ok: true,
         message: `Stock exchange (NSE) is closed today (${tradingDayCheck.reason}). Daily recommendations only run on trading days.`,
-        run: latestRun ? formatPersistedRun(latestRun, undefined, liveStocks) : null,
+        run: latestRun ? formatPersistedRun(latestRun, undefined, liveStocks, extraInvestedItems) : null,
         isMarketClosed: true,
         reason: tradingDayCheck.reason,
       });
     }
 
-    const run = await generateDailyRecommendations({
+    const generated = await generateDailyRecommendations({
       symbols: body.symbols,
       forceRerun: body.forceRerun ?? true,
     });
+
+    const persistedRun = await prisma.stockRecommendationRun.findUnique({
+      where: { id: generated.id },
+      include: { items: true },
+    });
+    const run = persistedRun
+      ? formatPersistedRun(
+          persistedRun,
+          generated.capitalAllocation,
+          liveStocks,
+          await getCrossSessionInvestedItems(persistedRun.id),
+        )
+      : generated;
 
     return NextResponse.json({ ok: true, run });
   } catch (error: unknown) {

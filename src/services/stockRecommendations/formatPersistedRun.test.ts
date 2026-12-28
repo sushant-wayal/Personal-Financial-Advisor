@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatPersistedRun } from "./index";
+import { formatPersistedRun, mergeCrossSessionInvestedItems } from "./index";
 import { calculateStockBrokerage, calculateStockCharges } from "../shared";
 
 describe("formatPersistedRun — Stock Recommendation Serialization", () => {
@@ -458,5 +458,117 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     expect(partialPortfolioRun.recommendations).toHaveLength(1);
     expect(partialPortfolioRun.recommendations[0].symbol).toBe("INFY");
     expect((partialPortfolioRun.recommendations[0] as any).quantity).toBe(2);
+  });
+
+  it("keeps cross-session INVESTED BUY visible until it transitions to HOLD/SELL or is exited", () => {
+    const thursdayEternalBuy = {
+      id: "item-thu-eternal",
+      symbol: "ETERNAL",
+      exchange: "NSE",
+      type: "BUY",
+      status: "INVESTED",
+      investedAt: new Date("2026-12-28T03:40:00.000Z"),
+      investedAmount: 1000,
+      detail: JSON.stringify({
+        type: "BUY",
+        symbol: "ETERNAL",
+        exchange: "NSE",
+        status: "INVESTED",
+        quantity: 3,
+        entryPrice: 333,
+      }),
+    };
+    const olderEternalBuy = {
+      ...thursdayEternalBuy,
+      id: "item-old-eternal",
+      investedAt: new Date("2026-12-20T03:40:00.000Z"),
+    };
+    const mondayItems = [
+      {
+        id: "item-mon-eternal",
+        symbol: "ETERNAL",
+        exchange: "NSE",
+        type: "BUY",
+        status: "PENDING",
+        detail: JSON.stringify({ type: "BUY", symbol: "ETERNAL", exchange: "NSE", quantity: 4, entryPrice: 340 }),
+      },
+      {
+        id: "item-mon-icici",
+        symbol: "ICICIBANK",
+        exchange: "NSE",
+        type: "BUY",
+        status: "PENDING",
+        detail: JSON.stringify({ type: "BUY", symbol: "ICICIBANK", exchange: "NSE", quantity: 1, entryPrice: 1200 }),
+      },
+    ];
+    const heldStocks = [{ symbol: "ETERNAL", currentQuantity: 3, currentPrice: 340 }];
+
+    // Still held and not yet HOLD/SELL -> keeps most recent INVESTED BUY (deduped)
+    const merged = mergeCrossSessionInvestedItems(mondayItems, [thursdayEternalBuy, olderEternalBuy], heldStocks);
+    expect(merged.map((i) => i.id)).toEqual(["item-mon-eternal", "item-mon-icici", "item-thu-eternal"]);
+
+    // Once transitioned to HOLD -> stale past BUY is hidden
+    const holdItems = [
+      {
+        id: "item-tue-eternal-hold",
+        symbol: "ETERNAL",
+        exchange: "NSE",
+        type: "HOLD",
+        status: "PENDING",
+        detail: JSON.stringify({ type: "HOLD", symbol: "ETERNAL", exchange: "NSE", quantity: 3 }),
+      },
+    ];
+    expect(mergeCrossSessionInvestedItems(holdItems, [thursdayEternalBuy], heldStocks).map((i) => i.id)).toEqual([
+      "item-tue-eternal-hold",
+    ]);
+
+    // Once transitioned to SELL -> stale past BUY is hidden
+    const sellItems = [
+      {
+        id: "item-wed-eternal-sell",
+        symbol: "ETERNAL",
+        exchange: "NSE",
+        type: "SELL",
+        status: "PENDING",
+        detail: JSON.stringify({ type: "SELL", symbol: "ETERNAL", exchange: "NSE", sellQuantity: 3 }),
+      },
+    ];
+    expect(mergeCrossSessionInvestedItems(sellItems, [thursdayEternalBuy], heldStocks).map((i) => i.id)).toEqual([
+      "item-wed-eternal-sell",
+    ]);
+
+    // Once fully exited (not in liveStocks) -> stale past BUY is hidden
+    expect(mergeCrossSessionInvestedItems([], [thursdayEternalBuy], [])).toHaveLength(0);
+
+    // Works through formatPersistedRun end-to-end
+    const run = formatPersistedRun(
+      {
+        id: "run-mon",
+        marketSessionDate: new Date("2026-12-28T00:00:00.000Z"),
+        marketRegime: "BULLISH",
+        financialPhase: "WEALTH_BUILDING",
+        capitalAllocation: "{}",
+        dataQuality: "VALID",
+        strategyVersions: "{}",
+        candidateCount: 2,
+        eligibleCount: 2,
+        rejections: "[]",
+        warnings: "[]",
+        aiExplanation: null,
+        status: "COMPLETE",
+        pipelineDurationMs: 100,
+        createdAt: new Date("2026-12-28T04:40:00.000Z"),
+        items: mondayItems,
+      },
+      undefined,
+      heldStocks,
+      [thursdayEternalBuy, olderEternalBuy],
+    );
+    expect(run.recommendations.map((r) => r.id)).toEqual([
+      "item-mon-eternal",
+      "item-mon-icici",
+      "item-thu-eternal",
+    ]);
+    expect(run.recommendations[2].status).toBe("INVESTED");
   });
 });
