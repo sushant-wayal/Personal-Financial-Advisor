@@ -32,17 +32,24 @@ type IpoItem = {
   priceCap?: number;
   lotSize?: number;
   minInvestment?: number;
-  gmpAmount?: number;
-  gmpPercent?: number;
-  gmpTrend?: string;
   totalSub?: number;
   qibSub?: number;
   niiSub?: number;
+  bNiiSub?: number | null;
+  sNiiSub?: number | null;
+  qibMfSharePct?: number | null;
   retailSub?: number;
+  freshIssuePct?: number | null;
+  hasAnchor?: boolean | null;
+  anchorSizeCr?: number | null;
+  actionTiming?: string;
+  dataConfidence?: string;
+  coveragePct?: number;
+  isHighRiskSme?: boolean;
   verdict?: string;
   aiThesis?: string;
   summaryThesis?: string;
-  score?: { totalScore?: number } | number;
+  score?: { totalScore?: number; hurdleApplied?: number } | number;
 };
 
 type IpoApplication = {
@@ -58,6 +65,7 @@ type IpoApplication = {
 
 type IpoRun = {
   marketRegime?: string;
+  bestIpoVerdict?: string | null;
   bestPick?: IpoItem | null;
   openIpos?: IpoItem[];
   upcomingIpos?: IpoItem[];
@@ -130,7 +138,7 @@ export function IposTab() {
       if (res?.isSessionLocked) {
         showSuccess("Session Locked", res.message || "Today's IPO recommendations are locked.");
       } else {
-        showToast("IPO GMP & subscription refreshed", "success");
+        showToast("IPO demand & institutional data refreshed", "success");
       }
       void load();
     } catch (e) {
@@ -233,7 +241,7 @@ export function IposTab() {
                 </Text>
               </View>
               <Text style={[styles.gmpText, { color: colors.pos }]}>
-                {typeof bestPick.gmpPercent === "number" ? `GMP +${bestPick.gmpPercent.toFixed(1)}%` : "GMP —"}
+                {typeof bestPick.qibSub === "number" ? `QIB ${bestPick.qibSub.toFixed(1)}x` : "QIB —"}
               </Text>
             </View>
             <Text style={[styles.heroTitle, { color: colors.textPrimary }]}>{bestPick.companyName}</Text>
@@ -253,6 +261,17 @@ export function IposTab() {
                 {typeof bestPick.totalSub === "number" ? `Sub ${bestPick.totalSub.toFixed(1)}x` : "Sub —"}
               </Text>
             </View>
+          </TonalCard>
+        ) : sub === "open" && openIpos.length > 0 ? (
+          <TonalCard style={styles.heroCard}>
+            <Text style={[styles.heroTitle, { color: run?.bestIpoVerdict === "WAIT_FOR_DAY_3" ? colors.accent : colors.warn }]}>
+              {run?.bestIpoVerdict === "WAIT_FOR_DAY_3" ? "Wait for Day 3 QIB Bids" : "Avoid All Open IPOs Today"}
+            </Text>
+            <Text style={[styles.thesis, { color: colors.textSecondary }]}>
+              {run?.bestIpoVerdict === "WAIT_FOR_DAY_3"
+                ? "Most institutional (QIB) bids arrive on the final day after 2:00 PM IST. Waiting costs no lottery upside and lowers discount risk."
+                : `No open IPO meets the ${openIpos[0]?.score && typeof openIpos[0].score !== "number" ? (openIpos[0].score.hurdleApplied ?? 65) : 65}/100 threshold under ${run?.marketRegime || "current"} regime.`}
+            </Text>
           </TonalCard>
         ) : null}
 
@@ -349,10 +368,22 @@ export function IposTab() {
                             {ipo.issueType || "MAINBOARD"} · {band} · Min {formatCurrencyAmount(minAmt, currencyCode)}
                           </Text>
                         </View>
-                        <Text style={[styles.gmpText, { color: typeof ipo.gmpPercent !== "number" ? colors.textMuted : ipo.gmpPercent >= 0 ? colors.pos : colors.neg }]}>
-                          {typeof ipo.gmpPercent === "number"
-                            ? `GMP ${ipo.gmpPercent >= 0 ? "+" : ""}${ipo.gmpPercent.toFixed(1)}%`
-                            : "GMP —"}
+                        <Text
+                          style={[
+                            styles.gmpText,
+                            {
+                              color:
+                                typeof ipo.qibSub !== "number"
+                                  ? colors.textMuted
+                                  : ipo.qibSub >= 5
+                                    ? colors.pos
+                                    : ipo.qibSub < 1.5 && ipo.actionTiming !== "WAIT_FOR_DAY_3"
+                                      ? colors.neg
+                                      : colors.textSecondary,
+                            },
+                          ]}
+                        >
+                          {typeof ipo.qibSub === "number" ? `QIB ${ipo.qibSub.toFixed(1)}x` : "QIB —"}
                         </Text>
                       </View>
 
@@ -370,6 +401,19 @@ export function IposTab() {
                           </Text>
                         </TonalSub>
                       </View>
+                      {ipo.actionTiming === "WAIT_FOR_DAY_3" || ipo.freshIssuePct != null || ipo.hasAnchor || ipo.isHighRiskSme || ipo.dataConfidence === "MEDIUM" ? (
+                        <Text style={[styles.ipoMeta, { color: colors.textMuted }]}>
+                          {[
+                            ipo.actionTiming === "WAIT_FOR_DAY_3" ? "Preliminary · Wait Day 3" : null,
+                            ipo.freshIssuePct != null ? `${Math.round(ipo.freshIssuePct)}% Fresh` : null,
+                            ipo.hasAnchor ? "Anchor" : null,
+                            ipo.isHighRiskSme ? "SME High Risk" : null,
+                            ipo.dataConfidence && ipo.dataConfidence !== "HIGH" ? "Valuation pending" : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Text>
+                      ) : null}
 
                       <View style={styles.ipoFoot}>
                         <View style={[styles.verdictPill, { backgroundColor: colors.bgElevated }]}>

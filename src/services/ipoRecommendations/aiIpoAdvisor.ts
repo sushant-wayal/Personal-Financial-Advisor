@@ -2,7 +2,7 @@
  * ipoRecommendations/aiIpoAdvisor.ts — AI Prospectus & Risk Explanation Layer.
  *
  * Uses Gemini to generate explainable, institutional-grade rationale for
- * the deterministic IPO recommendations and Best Pick selection.
+ * the deterministic, zero-GMP IPO recommendations and Best Pick selection.
  */
 
 import { generateText } from "../gemini";
@@ -19,9 +19,14 @@ export async function generateAiIpoBriefing(params: {
     return generateFallbackIpoBriefing(params);
   }
 
+  const bp = params.bestPick;
+  const freshLabel = bp.freshIssuePct != null ? `${bp.freshIssuePct.toFixed(0)}% Fresh / ${(100 - bp.freshIssuePct).toFixed(0)}% OFS` : "Split pending";
+  const anchorLabel = bp.hasAnchor === true ? (bp.anchorSizeCr ? `Yes (₹${bp.anchorSizeCr.toFixed(0)} Cr)` : "Yes") : bp.hasAnchor === false ? "No" : "Unreported";
+  const niiDetail = bp.bNiiSub != null ? `bNII ${bp.bNiiSub}x / sNII ${bp.sNiiSub ?? 0}x` : `NII ${bp.niiSub}x`;
+
   const prompt = `
 You are the North IPO Intelligence AI Advisor, an institutional equity analyst covering the Indian primary IPO market.
-Analyze today's open IPO opportunities and provide an executive, balanced investor briefing.
+Analyze today's open IPO opportunities using ONLY verified exchange data (do NOT reference or invent grey market premium / GMP).
 
 CONTEXT:
 - Macro Market Regime: ${params.marketRegime}
@@ -30,29 +35,28 @@ CONTEXT:
 - Available Open IPOs Today: ${params.openIpos.length}
 
 TOP SELECTED RECOMMENDATION:
-- Company: ${params.bestPick.companyName} (${params.bestPick.symbol})
-- Verdict: ${params.bestPick.verdict}
-- Composite Score: ${params.bestPick.score.totalScore}/100
-- Strategy: ${params.bestPick.strategy}
-- Expected Listing Pop: +${params.bestPick.expectedListingGain.toFixed(1)}%
-- Grey Market Premium (GMP): ₹${params.bestPick.gmpAmount} (${params.bestPick.gmpPercent.toFixed(1)}%, Trend: ${params.bestPick.gmpTrend})
-- Subscription Multiples: QIB ${params.bestPick.qibSub}x | NII ${params.bestPick.niiSub}x | Retail ${params.bestPick.retailSub}x | Total ${params.bestPick.totalSub}x
-- Minimum Investment for 1 Lot: ₹${params.bestPick.minInvestment.toLocaleString("en-IN")} (Lot Size: ${params.bestPick.lotSize} shares @ Cut-off ₹${params.bestPick.priceCap})
+- Company: ${bp.companyName} (${bp.symbol}, ${bp.issueType})
+- Verdict: ${bp.verdict} (Data Confidence: ${bp.dataConfidence ?? "MEDIUM"})
+- Composite Score: ${bp.score.totalScore}/100 (Demand ${bp.score.demandScore}/45, Structure ${bp.score.issueQualityScore}/25, Valuation ${bp.score.valuationScore}/30)
+- Strategy: ${bp.strategy}
+- Structure: ${freshLabel} | Anchor Book: ${anchorLabel}
+- Consolidated Subscription: QIB ${bp.qibSub}x | ${niiDetail} | Retail ${bp.retailSub}x | Total ${bp.totalSub}x
+- Minimum Investment for 1 Lot: ₹${bp.minInvestment.toLocaleString("en-IN")} (Lot Size: ${bp.lotSize} shares @ Cut-off ₹${bp.priceCap})
 
 OTHER OPEN IPOS CONSIDERED:
 ${params.openIpos
-  .filter((i) => i.symbol !== params.bestPick?.symbol)
+  .filter((i) => i.symbol !== bp.symbol)
   .map(
     (i) =>
-      `- ${i.companyName} (${i.symbol}): Score ${i.score.totalScore}/100, Verdict ${i.verdict}, GMP +${i.gmpPercent.toFixed(1)}%, Total Sub ${i.totalSub}x`,
+      `- ${i.companyName} (${i.symbol}, ${i.issueType}): Score ${i.score.totalScore}/100, Verdict ${i.verdict}, QIB ${i.qibSub}x, Total Sub ${i.totalSub}x, Timing ${i.actionTiming ?? "ACTIONABLE"}`,
   )
   .join("\n") || "None (Single open issue)"}
 
 INSTRUCTIONS:
-1. Provide a sharp 2-paragraph executive synthesis explaining why ${params.bestPick.companyName} is the undisputed best pick to apply to today.
-2. Address the Bidding Strategy: explain why retail investors should bid exactly at the Cut-Off price (₹${params.bestPick.priceCap}) for 1 Lot per PAN under SEBI allotment rules.
-3. Highlight key prospectus risks or valuation caveats (e.g. OFS component, working capital, peer comparisons).
-4. Strictly do NOT guarantee profits or promise risk-free allotment.
+1. Provide a sharp 2-paragraph executive synthesis explaining why ${bp.companyName} stands out based on institutional demand (QIB/bNII), anchor backing, and issue structure.
+2. Address the Bidding Strategy: recommend bidding on the final day after 2:00 PM IST at the Cut-Off price (₹${bp.priceCap}) for 1 Lot per PAN under SEBI allotment rules.
+3. Highlight key risks (OFS component, missing valuation KPIs if confidence is not HIGH, SME illiquidity if applicable).
+4. Strictly do NOT mention GMP or guarantee listing profits/allotment.
 `;
 
   try {
@@ -74,15 +78,22 @@ export function generateFallbackIpoBriefing(params: {
   deployableCapital: number;
 }): string {
   if (!params.bestPick) {
-    return `### Market Overview: No Qualifying Issues Today\n\nThere are currently no open Indian IPOs that satisfy North's conservative risk-reward hurdle (minimum 60/100 score). Preserving liquidity is recommended until attractive issues with strong institutional backing open for bidding.`;
+    const allWaiting =
+      params.openIpos.length > 0 && params.openIpos.every((i) => i.actionTiming === "WAIT_FOR_DAY_3");
+    if (allWaiting) {
+      return `### Market Overview: Wait for Day 3 Institutional Bids\n\nAll ${params.openIpos.length} open IPOs are in early bidding days. In India, 70–80% of institutional (QIB) bids arrive in the final 3–4 hours of Day 3. Because retail allotment is lottery-based per PAN, waiting until **Day 3 after 2:00 PM IST** costs no upside and materially lowers discount-listing risk.`;
+    }
+    return `### Market Overview: No Qualifying Issues Today\n\nThere are currently no open Indian IPOs that satisfy North's risk-adjusted hurdle (${params.marketRegime} regime). Preserving liquidity is recommended until well-backed issues clear institutional conviction thresholds.`;
   }
 
   const { bestPick } = params;
+  const freshText = bestPick.freshIssuePct != null ? `${Math.round(bestPick.freshIssuePct)}% Fresh Issue` : "structure pending";
+  const anchorText = bestPick.hasAnchor ? "confirmed anchor book" : "no reported anchor book";
   return `### Executive Briefing: ${bestPick.companyName} (${bestPick.symbol})
 
-**Top Recommendation**: ${bestPick.companyName} emerges as today's highest-conviction application candidate with a composite score of **${bestPick.score.totalScore}/100** and a **${bestPick.verdict.replace(/_/g, " ")}** rating.
+**Top Recommendation**: ${bestPick.companyName} leads today's open issues with a composite score of **${bestPick.score.totalScore}/100** (**${bestPick.verdict.replace(/_/g, " ")}**, data confidence: **${bestPick.dataConfidence ?? "MEDIUM"}**).
 
-- **Listing Sentiment**: Trading at an estimated Grey Market Premium of **₹${bestPick.gmpAmount} (+${bestPick.gmpPercent.toFixed(1)}%)** with a **${bestPick.gmpTrend.toLowerCase()}** trajectory.
-- **Institutional Traction**: Supported by robust institutional participation (${bestPick.qibSub}x QIB subscription) and ${bestPick.totalSub}x total demand.
-- **Application Strategy**: Recommended application of **1 Lot (${bestPick.lotSize} shares @ ₹${bestPick.priceCap} cut-off = ₹${bestPick.minInvestment.toLocaleString("en-IN")})**. Retail allotment in oversubscribed issues is lottery-based per unique PAN; applying for 1 lot optimizes capital efficiency.`;
+- **Institutional Traction**: Consolidated **${bestPick.qibSub}x QIB**, **${bestPick.bNiiSub != null ? `${bestPick.bNiiSub}x bNII` : `${bestPick.niiSub}x NII`}**, and **${bestPick.totalSub}x** total subscription.
+- **Issue Structure**: ${freshText} with ${anchorText} (${bestPick.issueType}).
+- **Application Strategy**: Bid **1 Lot (${bestPick.lotSize} shares @ ₹${bestPick.priceCap} cut-off = ₹${bestPick.minInvestment.toLocaleString("en-IN")})** on the final day after 2:00 PM IST. Retail allotment in oversubscribed issues is lottery-based per unique PAN.`;
 }

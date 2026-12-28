@@ -68,7 +68,11 @@ export async function runDailyProactiveIntelligence(options?: {
 
   // 5. Actionable Decision Analysis
   const hasStockAction = stockBuys.length > 0 || stockSells.length > 0;
-  const hasIpoAction = bestIpo !== null && bestIpo.score.totalScore >= 60;
+  const ipoHurdle = bestIpo?.score.hurdleApplied ?? 65;
+  const hasIpoAction =
+    bestIpo !== null &&
+    bestIpo.actionTiming !== "WAIT_FOR_DAY_3" &&
+    bestIpo.score.totalScore >= ipoHurdle;
 
   // Determine whether the active monthly suggestion still needs its one-time notification
   // (avoids dropping suggestions created >24h ago over weekends or before a push token existed).
@@ -107,12 +111,12 @@ export async function runDailyProactiveIntelligence(options?: {
     }
     stockSignature = `${stockSessionDate}|${buildStockNotificationContent(stockBuys, stockSells).signature}`;
     notificationTitle = "☀️ North Morning Intel: Action Items for Today";
-    notificationBody = `IPO: Apply for ${bestIpo.companyName} (+${bestIpo.gmpPercent.toFixed(0)}% expected gain). Stocks: ${stockSummaryParts.join(" & ")}.`;
+    notificationBody = `IPO: Apply for ${bestIpo.companyName} (${bestIpo.score.totalScore}/100, ${bestIpo.qibSub}x QIB). Stocks: ${stockSummaryParts.join(" & ")}.`;
     notificationRoute = "/stock-intelligence";
   } else if (hasIpoAction) {
     shouldNotify = true;
-    notificationTitle = `🚀 IPO Alert: ${bestIpo.companyName} Open Today`;
-    notificationBody = `Ranked #1 Best Pick (+${bestIpo.gmpPercent.toFixed(0)}% expected listing gain, ${bestIpo.qibSub}x QIB demand). Recommended: 1 Lot @ ₹${bestIpo.priceCap} cut-off.`;
+    notificationTitle = `🚀 IPO Alert: ${bestIpo.companyName} (${bestIpo.score.totalScore}/100)`;
+    notificationBody = `Ranked #1 Best Pick (${bestIpo.qibSub}x QIB demand, ${bestIpo.totalSub ?? 0}x total). Bid 1 Lot @ ₹${bestIpo.priceCap} cut-off on final day.`;
     notificationRoute = "/ipo-intelligence";
   } else if (hasStockAction) {
     shouldNotify = true;
@@ -179,7 +183,7 @@ export async function runDailyProactiveIntelligence(options?: {
     stockHighlights,
     hasIpoAction,
     bestIpoSymbol: bestIpo?.symbol ?? null,
-    bestIpoExpectedGain: bestIpo?.gmpPercent ?? null,
+    bestIpoExpectedGain: null,
     bestIpoVerdict: bestIpo?.verdict ?? null,
     hasMonthlyMfAction,
     monthlyInvestableTotal: suggestionRecord?.totalInvestable ?? null,

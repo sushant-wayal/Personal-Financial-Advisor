@@ -64,8 +64,8 @@ describe("IPO Recommendation Logic", () => {
   };
 
   it("identifies highest scoring candidate as the Best Pick when multiple IPOs are open", () => {
-    const scoreA = computeCompositeIpoScore(ipoA);
-    const scoreB = computeCompositeIpoScore(ipoB);
+    const scoreA = computeCompositeIpoScore(ipoA, { marketRegime: "BULLISH", referenceDate: "2026-10-23" });
+    const scoreB = computeCompositeIpoScore(ipoB, { marketRegime: "BULLISH", referenceDate: "2026-10-23" });
 
     expect(scoreA.totalScore).toBeGreaterThan(scoreB.totalScore);
 
@@ -75,7 +75,7 @@ describe("IPO Recommendation Logic", () => {
     ].sort((a, b) => b.score.totalScore - a.score.totalScore);
 
     expect(candidates[0].symbol).toBe("WAAREE");
-    expect(candidates[0].score.totalScore).toBeGreaterThanOrEqual(60);
+    expect(candidates[0].score.totalScore).toBeGreaterThanOrEqual(65);
   });
 
   it("enforces Zero Forced Trade rule when open issues do not meet hurdle score", () => {
@@ -85,9 +85,9 @@ describe("IPO Recommendation Logic", () => {
       qibSub: 0.3,
       totalSub: 0.5,
       retailSub: 0.6,
-      gmpAmount: 5,
-      gmpPercent: 1.0,
-      gmpTrend: "FALLING",
+      gmpAmount: 0,
+      gmpPercent: 0,
+      gmpTrend: "STABLE",
       peRatio: 55,
       industryPe: 25,
       ronwPct: 3,
@@ -97,14 +97,14 @@ describe("IPO Recommendation Logic", () => {
       issueSizeCr: 1000,
     };
 
-    const score = computeCompositeIpoScore(poorIpo);
-    const verdict = determineIpoVerdict(score.totalScore);
+    const score = computeCompositeIpoScore(poorIpo, { marketRegime: "NEUTRAL", referenceDate: "2026-10-24" });
+    const verdict = determineIpoVerdict(score.totalScore, { marketRegime: "NEUTRAL" });
 
-    expect(score.totalScore).toBeLessThan(60);
+    expect(score.totalScore).toBeLessThan(65);
     expect(verdict === "AVOID" || verdict === "NEUTRAL").toBe(true);
 
-    // If highest score < 60, bestPick must be null and verdict AVOID_ALL
-    const bestPick = score.totalScore >= 60 ? poorIpo : null;
+    // If highest score < 65, bestPick must be null and verdict AVOID_ALL
+    const bestPick = score.totalScore >= 65 ? poorIpo : null;
     expect(bestPick).toBeNull();
   });
 });

@@ -736,11 +736,17 @@ model IpoListing {
   ofsCr               Float    @default(0)
 
   // Live / Latest Demand & Sentiment
-  gmpAmount           Float    @default(0)
-  gmpPercent          Float    @default(0) // (gmpAmount / priceCap) * 100
-  gmpTrend            String   @default("STABLE") // RISING, STABLE, FALLING
-  qibSub              Float    @default(0) // Subscription multiple (e.g., 14.5x)
+  gmpAmount           Float    @default(0) // Deprecated: retained for legacy DB compatibility
+  gmpPercent          Float    @default(0) // Deprecated: retained for legacy DB compatibility
+  gmpTrend            String   @default("STABLE") // Deprecated: retained for legacy DB compatibility
+  qibSub              Float    @default(0) // Consolidated subscription multiple (e.g., 14.5x)
   niiSub              Float    @default(0)
+  bNiiSub             Float?   // Big NII (> Rs 10L) consolidated multiple
+  sNiiSub             Float?   // Small NII (Rs 2L-10L) consolidated multiple
+  qibMfSharePct       Float?   // Domestic Mutual Fund share of QIB bids (%)
+  qibDfiSharePct      Float?   // Domestic FI / Banks / Insurance share of QIB bids (%)
+  hasAnchor           Boolean? // Anchor allocation tranche present
+  anchorSizeCr        Float?   // Anchor allocation size in INR Crores
   retailSub           Float    @default(0)
   totalSub            Float    @default(0)
 

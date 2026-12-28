@@ -4,10 +4,12 @@
 
 export type IpoStatus = "UPCOMING" | "OPEN" | "CLOSED" | "ALLOTTED" | "LISTED";
 export type IpoIssueType = "MAINBOARD" | "SME";
-export type GmpTrend = "RISING" | "STABLE" | "FALLING";
+export type GmpTrend = "RISING" | "STABLE" | "FALLING"; // Legacy DB field
 export type IpoVerdict = "STRONG_APPLY" | "APPLY" | "NEUTRAL" | "AVOID";
 export type IpoStrategy = "LISTING_GAINS" | "LONG_TERM" | "AVOID";
 export type IpoApplicationStatus = "APPLIED" | "ALLOTTED" | "NOT_ALLOTTED" | "WITHDRAWN";
+export type IpoActionTiming = "UPCOMING" | "WAIT_FOR_DAY_3" | "ACTIONABLE";
+export type IpoDataConfidence = "HIGH" | "MEDIUM" | "LOW";
 
 export interface IpoDetails {
   id?: string;
@@ -33,12 +35,18 @@ export interface IpoDetails {
   freshIssueCr: number;
   ofsCr: number;
 
-  // Sentiment & Subscriptions
+  // Sentiment & Subscriptions (Consolidated NSE+BSE where available)
   gmpAmount: number;
   gmpPercent: number;
   gmpTrend: GmpTrend;
   qibSub: number;
   niiSub: number;
+  bNiiSub?: number | null;
+  sNiiSub?: number | null;
+  qibMfSharePct?: number | null;
+  qibDfiSharePct?: number | null;
+  hasAnchor?: boolean | null;
+  anchorSizeCr?: number | null;
   retailSub: number;
   totalSub: number;
 
@@ -60,11 +68,17 @@ export interface IpoDetails {
 }
 
 export interface IpoScoreBreakdown {
-  demandScore: number;       // 0 - 35
-  gmpScore: number;          // 0 - 30
-  valuationScore: number;    // 0 - 20
-  issueQualityScore: number; // 0 - 15
-  totalScore: number;        // 0 - 100
+  demandScore: number;       // 0 - 45 (observed points)
+  gmpScore: number;          // Deprecated: always 0
+  valuationScore: number;    // 0 - 30 (observed points)
+  issueQualityScore: number; // 0 - 25 (observed points)
+  totalScore: number;        // 0 - 100 (confidence-normalized & guardrailed)
+  rawMaxPoints?: number;     // Sum of observed max weights (out of 100)
+  coveragePct?: number;      // 0 - 100
+  dataConfidence?: IpoDataConfidence;
+  actionTiming?: IpoActionTiming;
+  guardrails?: string[];     // Active minimal-risk caps/penalties applied
+  hurdleApplied?: number;    // Regime-adjusted APPLY threshold
 }
 
 export interface IpoRecommendationItemData {
@@ -84,7 +98,15 @@ export interface IpoRecommendationItemData {
   score: IpoScoreBreakdown;
   verdict: IpoVerdict;
   strategy: IpoStrategy;
-  expectedListingGain: number;
+  actionTiming?: IpoActionTiming;
+  dataConfidence?: IpoDataConfidence;
+  coveragePct?: number;
+  freshIssuePct?: number | null;
+  hasAnchor?: boolean | null;
+  anchorSizeCr?: number | null;
+  isHighRiskSme?: boolean;
+  guardrails?: string[];
+  expectedListingGain: number; // Legacy field (0; GMP deprecated)
 
   recommendedLots: number;
   recommendedBidPrice: number;
@@ -96,6 +118,10 @@ export interface IpoRecommendationItemData {
   gmpTrend: GmpTrend;
   qibSub: number;
   niiSub: number;
+  bNiiSub?: number | null;
+  sNiiSub?: number | null;
+  qibMfSharePct?: number | null;
+  qibDfiSharePct?: number | null;
   retailSub: number;
   totalSub: number;
 

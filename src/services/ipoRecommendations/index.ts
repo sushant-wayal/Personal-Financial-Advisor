@@ -24,6 +24,8 @@ import {
   computeCompositeIpoScore,
   determineIpoVerdict,
   determineIpoStrategy,
+  getIpoBiddingTiming,
+  getRegimeHurdles,
 } from "../ipoAnalysis/scoring";
 import { detectMarketRegime } from "../stockAnalysis/regime";
 import { calculateCapitalAllocation } from "../stockRisk";
@@ -35,7 +37,7 @@ import { generateAiIpoBriefing } from "./aiIpoAdvisor";
  * Daily Run Policy (Identical to Secondary Stock Engine):
  * 1. At most one recommendation plan per calendar day (keyed to Indian Standard Time date).
  * 2. Runs DAILY (365 days a year, including weekends and exchange holidays) because primary market
- *    offerings, GMP movements, and bidding schedules span calendar timelines.
+ *    offerings, institutional subscriptions, and bidding schedules span calendar timelines.
  * 3. Once generated for the day, subsequent queries obey and re-serve the persisted daily run.
  * 4. If an IPO application has been recorded for today, the session is locked to prevent shifting
  *    recommendations after user action.
@@ -78,6 +80,7 @@ export async function generateDailyIpoRecommendations(options?: {
 
   // 1. Fetch current Macro Market Regime
   const marketRegime = await detectMarketRegime();
+  const hurdles = getRegimeHurdles(marketRegime);
 
   // 2. Fetch Personal Capital Allocation & Financial Phase
   const capitalAllocation = await calculateCapitalAllocation(marketRegime);
@@ -94,42 +97,70 @@ export async function generateDailyIpoRecommendations(options?: {
   const scoredItems: IpoRecommendationItemData[] = [];
 
   for (const ipo of openIpoList) {
-    const score = computeCompositeIpoScore(ipo);
-    const verdict = determineIpoVerdict(score.totalScore);
+    const score = computeCompositeIpoScore(ipo, {
+      marketRegime,
+      referenceDate: sessionDateStr,
+    });
+    const verdict = determineIpoVerdict(score.totalScore, {
+      marketRegime,
+      dataConfidence: score.dataConfidence,
+      issueType: ipo.issueType,
+    });
     const strategy = determineIpoStrategy(verdict, ipo);
+    const timing = getIpoBiddingTiming(ipo, sessionDateStr);
 
     const minInvestment = ipo.priceCap * ipo.lotSize;
     const canAfford = deployableBudget >= minInvestment;
+    const splitTotal = ipo.freshIssueCr + ipo.ofsCr;
+    const freshIssuePct = splitTotal > 0 ? Math.round((ipo.freshIssueCr / splitTotal) * 1000) / 10 : null;
 
     const reasonsFor: string[] = [];
     const reasonsAgainst: string[] = [];
 
-    // Reasons For
+    // Reasons For (official verifiable signals only)
     if (ipo.qibSub >= 5) {
-      reasonsFor.push(`Substantial institutional appetite (${ipo.qibSub}x QIB subscription)`);
+      reasonsFor.push(`Strong institutional backing (${ipo.qibSub}x consolidated QIB subscription)`);
     }
-    if (ipo.gmpPercent >= 20) {
-      reasonsFor.push(`High estimated listing gain (+${ipo.gmpPercent.toFixed(1)}% GMP)`);
+    if ((ipo.qibMfSharePct ?? 0) > 0) {
+      reasonsFor.push(`Domestic Mutual Funds hold ${(ipo.qibMfSharePct ?? 0).toFixed(1)}% of QIB bids`);
+    }
+    if ((ipo.bNiiSub ?? 0) >= 5) {
+      reasonsFor.push(`High Big-HNI conviction (${ipo.bNiiSub}x bNII > ₹10L)`);
+    }
+    if (ipo.hasAnchor) {
+      reasonsFor.push(
+        ipo.anchorSizeCr
+          ? `Anchor book confirmed (₹${ipo.anchorSizeCr.toFixed(0)} Cr locked 30–90 days)`
+          : "Anchor investor tranche confirmed (30–90 day lock-in)",
+      );
     }
     if ((ipo.ronwPct ?? 0) >= 15) {
       reasonsFor.push(`Strong return profile (RoNW ${(ipo.ronwPct ?? 0).toFixed(1)}%)`);
     }
-    if (ipo.freshIssueCr > (ipo.issueSizeCr * 0.5)) {
-      reasonsFor.push(`Growth-oriented fresh issue (${Math.round((ipo.freshIssueCr / ipo.issueSizeCr) * 100)}% fresh capital)`);
+    if (freshIssuePct != null && freshIssuePct >= 50) {
+      reasonsFor.push(`Growth-oriented fresh issue (${Math.round(freshIssuePct)}% fresh capital)`);
     }
 
     // Reasons Against / Risks
-    if (ipo.gmpPercent <= 5) {
-      reasonsAgainst.push(`Low or stagnant listing premium (+${ipo.gmpPercent.toFixed(1)}%)`);
+    if (timing.isFinalOrClosed && ipo.qibSub < 1.5) {
+      reasonsAgainst.push(`Weak final-day institutional demand (${ipo.qibSub}x QIB multiple)`);
+    } else if (timing.actionTiming === "WAIT_FOR_DAY_3") {
+      reasonsAgainst.push("Early bidding day — most QIB demand arrives on Day 3 after 2:00 PM IST");
     }
-    if (ipo.qibSub < 1.5) {
-      reasonsAgainst.push(`Subdued institutional demand (${ipo.qibSub}x QIB multiple)`);
+    if (ipo.retailSub >= 5 && ipo.qibSub < 1 && !timing.isEarlyDay1) {
+      reasonsAgainst.push(`Retail hype outpaces QIB demand (${ipo.retailSub}x retail vs ${ipo.qibSub}x QIB)`);
     }
     if ((ipo.debtToEquity ?? 0) > 1.0) {
       reasonsAgainst.push(`Elevated balance sheet leverage (D/E ${(ipo.debtToEquity ?? 0).toFixed(2)})`);
     }
-    if (ipo.ofsCr >= (ipo.issueSizeCr * 0.7)) {
-      reasonsAgainst.push(`Heavy promoter divestment (Offer for Sale is ${Math.round((ipo.ofsCr / ipo.issueSizeCr) * 100)}% of issue)`);
+    if (freshIssuePct != null && freshIssuePct <= 30) {
+      reasonsAgainst.push(`Heavy promoter/PE exit (Offer for Sale is ${Math.round(100 - freshIssuePct)}% of issue)`);
+    }
+    if (ipo.issueType === "SME") {
+      reasonsAgainst.push("SME issue carries higher discount risk and thinner exit liquidity");
+    }
+    if (score.dataConfidence !== "HIGH") {
+      reasonsAgainst.push("Valuation KPIs (P/E, RoNW, D/E) pending — verify RHP before bidding");
     }
 
     scoredItems.push({
@@ -148,16 +179,28 @@ export async function generateDailyIpoRecommendations(options?: {
       score,
       verdict,
       strategy,
-      expectedListingGain: ipo.gmpPercent,
+      actionTiming: score.actionTiming,
+      dataConfidence: score.dataConfidence,
+      coveragePct: score.coveragePct,
+      freshIssuePct,
+      hasAnchor: ipo.hasAnchor ?? null,
+      anchorSizeCr: ipo.anchorSizeCr ?? null,
+      isHighRiskSme: ipo.issueType === "SME",
+      guardrails: score.guardrails,
+      expectedListingGain: 0,
       recommendedLots: 1, // 1 lot per PAN optimization
       recommendedBidPrice: ipo.priceCap, // Cut-Off price
       requiredCapital: minInvestment,
       userCanAfford: canAfford,
-      gmpAmount: ipo.gmpAmount,
-      gmpPercent: ipo.gmpPercent,
-      gmpTrend: ipo.gmpTrend,
+      gmpAmount: 0,
+      gmpPercent: 0,
+      gmpTrend: "STABLE",
       qibSub: ipo.qibSub,
       niiSub: ipo.niiSub,
+      bNiiSub: ipo.bNiiSub ?? null,
+      sNiiSub: ipo.sNiiSub ?? null,
+      qibMfSharePct: ipo.qibMfSharePct ?? null,
+      qibDfiSharePct: ipo.qibDfiSharePct ?? null,
       retailSub: ipo.retailSub,
       totalSub: ipo.totalSub,
       reasonsFor,
@@ -166,17 +209,39 @@ export async function generateDailyIpoRecommendations(options?: {
     });
   }
 
-  // 5. Sort by Composite Score descending
-  scoredItems.sort((a, b) => b.score.totalScore - a.score.totalScore);
+  // 5. Sort by Composite Score descending (prefer Mainboard ties over SME)
+  scoredItems.sort((a, b) => {
+    if (b.score.totalScore !== a.score.totalScore) return b.score.totalScore - a.score.totalScore;
+    if (a.issueType !== b.issueType) return a.issueType === "MAINBOARD" ? -1 : 1;
+    return 0;
+  });
 
-  // 6. Designate the #1 Best Pick (Zero-Forced-Trade rule: must have score >= 60)
+  // 6. Designate the #1 Best Pick (Actionable Day-3 gate + regime hurdle + Mainboard-first SME guardrail)
   let bestPick: IpoRecommendationItemData | null = null;
   let bestVerdict = "AVOID_ALL";
 
-  if (scoredItems.length > 0 && scoredItems[0].score.totalScore >= 60) {
-    scoredItems[0].isBestPick = true;
-    bestPick = scoredItems[0];
+  const actionablePool = scoredItems.filter(
+    (item) =>
+      item.actionTiming !== "WAIT_FOR_DAY_3" &&
+      item.score.totalScore >= hurdles.apply &&
+      (item.verdict === "STRONG_APPLY" || item.verdict === "APPLY"),
+  );
+  const qualifyingMainboard = actionablePool.filter((i) => i.issueType === "MAINBOARD");
+  const qualifyingSme = actionablePool.filter(
+    (i) => i.issueType === "SME" && i.userCanAfford && i.qibSub >= 5,
+  );
+
+  if (qualifyingMainboard.length > 0) {
+    bestPick = qualifyingMainboard[0];
+  } else if (qualifyingSme.length > 0) {
+    bestPick = qualifyingSme[0];
+  }
+
+  if (bestPick) {
+    bestPick.isBestPick = true;
     bestVerdict = bestPick.verdict;
+  } else if (scoredItems.length > 0 && scoredItems.every((i) => i.actionTiming === "WAIT_FOR_DAY_3")) {
+    bestVerdict = "WAIT_FOR_DAY_3";
   }
 
   // 7. Generate Gemini AI Synthesis
@@ -282,6 +347,7 @@ export async function generateDailyIpoRecommendations(options?: {
 
 export async function formatPersistedIpoRun(run: any): Promise<IpoRunResult> {
   const sessionDateStr = run.sessionDate.toISOString().slice(0, 10);
+  const hurdles = getRegimeHurdles(run.marketRegime || "NEUTRAL");
   const [upcomingIpos, closedIpos] = await Promise.all([
     getUpcomingIpos(run.sessionDate),
     getClosedAndListedIpos(run.sessionDate),
@@ -298,6 +364,53 @@ export async function formatPersistedIpoRun(run: any): Promise<IpoRunResult> {
       // keep empty
     }
 
+    const openDate = ipo?.openDate ? ipo.openDate.toISOString().slice(0, 10) : sessionDateStr;
+    const closeDate = ipo?.closeDate ? ipo.closeDate.toISOString().slice(0, 10) : sessionDateStr;
+    const timing = getIpoBiddingTiming({ openDate, closeDate }, sessionDateStr);
+    const freshIssueCr = ipo?.freshIssueCr ?? 0;
+    const ofsCr = ipo?.ofsCr ?? 0;
+    const freshIssuePct = freshIssueCr + ofsCr > 0 ? Math.round((freshIssueCr / (freshIssueCr + ofsCr)) * 1000) / 10 : null;
+    const recomputed = ipo
+      ? computeCompositeIpoScore(
+          {
+            companyName: ipo.companyName,
+            symbol: ipo.symbol,
+            exchange: ipo.exchange,
+            issueType: ipo.issueType,
+            openDate,
+            closeDate,
+            priceFloor: ipo.priceFloor,
+            priceCap: ipo.priceCap,
+            lotSize: ipo.lotSize,
+            minInvestment: ipo.minInvestment,
+            issueSizeCr: ipo.issueSizeCr,
+            freshIssueCr,
+            ofsCr,
+            gmpAmount: 0,
+            gmpPercent: 0,
+            gmpTrend: "STABLE",
+            qibSub: ipo.qibSub ?? 0,
+            niiSub: ipo.niiSub ?? 0,
+            bNiiSub: ipo.bNiiSub ?? null,
+            sNiiSub: ipo.sNiiSub ?? null,
+            qibMfSharePct: ipo.qibMfSharePct ?? null,
+            qibDfiSharePct: ipo.qibDfiSharePct ?? null,
+            hasAnchor: ipo.hasAnchor ?? null,
+            anchorSizeCr: ipo.anchorSizeCr ?? null,
+            retailSub: ipo.retailSub ?? 0,
+            totalSub: ipo.totalSub ?? 0,
+            peRatio: ipo.peRatio ?? null,
+            industryPe: ipo.industryPe ?? null,
+            revenueGrowthPct: ipo.revenueGrowthPct ?? null,
+            patMarginPct: ipo.patMarginPct ?? null,
+            ronwPct: ipo.ronwPct ?? null,
+            debtToEquity: ipo.debtToEquity ?? null,
+            status: ipo.status,
+          },
+          { marketRegime: run.marketRegime, referenceDate: sessionDateStr },
+        )
+      : null;
+
     return {
       ipoId: dbItem.ipoId,
       symbol: dbItem.symbol,
@@ -307,29 +420,47 @@ export async function formatPersistedIpoRun(run: any): Promise<IpoRunResult> {
       priceCap: ipo?.priceCap || dbItem.recommendedBidPrice,
       lotSize: ipo?.lotSize || 1,
       minInvestment: ipo?.minInvestment || dbItem.requiredCapital,
-      openDate: ipo?.openDate ? ipo.openDate.toISOString().slice(0, 10) : sessionDateStr,
-      closeDate: ipo?.closeDate ? ipo.closeDate.toISOString().slice(0, 10) : sessionDateStr,
+      openDate,
+      closeDate,
       listingDate: ipo?.listingDate ? ipo.listingDate.toISOString().slice(0, 10) : null,
       isBestPick: dbItem.isBestPick,
       score: {
         demandScore: dbItem.demandScore,
-        gmpScore: dbItem.gmpScore,
+        gmpScore: 0,
         valuationScore: dbItem.valuationScore,
         issueQualityScore: dbItem.issueQualityScore,
         totalScore: dbItem.score,
+        rawMaxPoints: recomputed?.rawMaxPoints,
+        coveragePct: recomputed?.coveragePct,
+        dataConfidence: recomputed?.dataConfidence,
+        actionTiming: recomputed?.actionTiming ?? timing.actionTiming,
+        guardrails: recomputed?.guardrails,
+        hurdleApplied: hurdles.apply,
       },
       verdict: dbItem.verdict,
       strategy: dbItem.strategy,
-      expectedListingGain: dbItem.expectedListingGain,
+      actionTiming: recomputed?.actionTiming ?? timing.actionTiming,
+      dataConfidence: recomputed?.dataConfidence,
+      coveragePct: recomputed?.coveragePct,
+      freshIssuePct,
+      hasAnchor: ipo?.hasAnchor ?? null,
+      anchorSizeCr: ipo?.anchorSizeCr ?? null,
+      isHighRiskSme: (ipo?.issueType || "MAINBOARD") === "SME",
+      guardrails: recomputed?.guardrails,
+      expectedListingGain: 0,
       recommendedLots: dbItem.recommendedLots,
       recommendedBidPrice: dbItem.recommendedBidPrice,
       requiredCapital: dbItem.requiredCapital,
       userCanAfford: dbItem.userCanAfford,
-      gmpAmount: ipo?.gmpAmount || 0,
-      gmpPercent: ipo?.gmpPercent || 0,
-      gmpTrend: ipo?.gmpTrend || "STABLE",
+      gmpAmount: 0,
+      gmpPercent: 0,
+      gmpTrend: "STABLE",
       qibSub: ipo?.qibSub || 0,
       niiSub: ipo?.niiSub || 0,
+      bNiiSub: ipo?.bNiiSub ?? null,
+      sNiiSub: ipo?.sNiiSub ?? null,
+      qibMfSharePct: ipo?.qibMfSharePct ?? null,
+      qibDfiSharePct: ipo?.qibDfiSharePct ?? null,
       retailSub: ipo?.retailSub || 0,
       totalSub: ipo?.totalSub || 0,
       reasonsFor,

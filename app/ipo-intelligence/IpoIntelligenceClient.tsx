@@ -267,7 +267,7 @@ export default function IpoIntelligenceClient() {
             </span>
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Institutional-grade IPO discovery, Grey Market Premium tracking, and personalized application sizing.
+            Official NSE/BSE institutional demand, issue structure &amp; anchor signals, and risk-adjusted application sizing.
           </p>
         </div>
 
@@ -363,6 +363,12 @@ export default function IpoIntelligenceClient() {
               </div>
 
               <div className="flex items-center gap-2">
+                {bestPick.dataConfidence && (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full border border-border/50 bg-muted/40 text-muted-foreground">
+                    {bestPick.dataConfidence === "HIGH" ? "High Confidence" : "Valuation Pending"}
+                    {bestPick.coveragePct != null ? ` (${bestPick.coveragePct}%)` : ""}
+                  </span>
+                )}
                 <span className="text-xs text-muted-foreground">Score:</span>
                 <span className="text-sm font-bold text-emerald-400 font-mono">
                   {bestPick.score.totalScore}/100
@@ -388,11 +394,11 @@ export default function IpoIntelligenceClient() {
 
               <div className="flex items-baseline gap-2 bg-emerald-500/10 border border-emerald-500/25 px-4 py-2 rounded-xl">
                 <div className="text-right">
-                  <div className="text-xs text-muted-foreground uppercase">Estimated Listing Gain (GMP)</div>
+                  <div className="text-xs text-muted-foreground uppercase">Consolidated QIB Demand</div>
                   <div className="text-2xl font-black text-emerald-400">
-                    +{bestPick.gmpPercent.toFixed(1)}%
+                    {bestPick.qibSub.toFixed(2)}x
                     <span className="text-xs font-normal text-emerald-300 ml-1.5">
-                      (₹{bestPick.gmpAmount} / share)
+                      {bestPick.hasAnchor ? "• Anchor Confirmed" : bestPick.freshIssuePct != null ? `• ${Math.round(bestPick.freshIssuePct)}% Fresh` : ""}
                     </span>
                   </div>
                 </div>
@@ -459,8 +465,14 @@ export default function IpoIntelligenceClient() {
 
                 <div className="bg-card/50 p-3 rounded-lg border border-border/40">
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-muted-foreground">NII / HNI</span>
-                    <span className="font-bold text-blue-400">{bestPick.niiSub}x</span>
+                    <span className="text-muted-foreground">
+                      {bestPick.bNiiSub != null ? "bNII (>₹10L) / sNII" : "NII / HNI"}
+                    </span>
+                    <span className="font-bold text-blue-400">
+                      {bestPick.bNiiSub != null
+                        ? `${bestPick.bNiiSub}x / ${bestPick.sNiiSub ?? 0}x`
+                        : `${bestPick.niiSub}x`}
+                    </span>
                   </div>
                   <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
                     <div
@@ -549,19 +561,35 @@ export default function IpoIntelligenceClient() {
       ) : (
         /* AVOID ALL HERO STATE */
         openIpos.length > 0 ? (
-          <Card className="border border-amber-500/30 bg-amber-950/10 p-6 rounded-2xl">
-            <div className="flex items-start gap-4">
-              <div className="p-3 bg-amber-500/15 rounded-xl border border-amber-500/30">
-                <AlertTriangle className="h-6 w-6 text-amber-400" />
+          run.bestIpoVerdict === "WAIT_FOR_DAY_3" ? (
+            <Card className="border border-blue-500/30 bg-blue-950/10 p-6 rounded-2xl">
+              <div className="flex items-start gap-4">
+                <div className="p-3 bg-blue-500/15 rounded-xl border border-blue-500/30">
+                  <Calendar className="h-6 w-6 text-blue-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-blue-300">WAIT FOR DAY 3 INSTITUTIONAL BIDS</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Open IPOs are still in early bidding days. 70–80% of institutional (QIB) bids arrive on the final day after 2:00 PM IST. Waiting costs no lottery upside and helps avoid discount-listing traps.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-lg font-bold text-amber-300">AVOID ALL OPEN IPOS TODAY</h3>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Zero open IPOs satisfy North&apos;s conservative risk-reward threshold (minimum 60/100 score). Capital preservation is prioritized over speculative bidding.
-                </p>
+            </Card>
+          ) : (
+            <Card className="border border-amber-500/30 bg-amber-950/10 p-6 rounded-2xl">
+              <div className="flex items-start gap-4">
+                <div className="p-3 bg-amber-500/15 rounded-xl border border-amber-500/30">
+                  <AlertTriangle className="h-6 w-6 text-amber-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-amber-300">AVOID ALL OPEN IPOS TODAY</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Zero open IPOs satisfy North&apos;s risk-adjusted threshold ({run.openIpos[0]?.score.hurdleApplied ?? 65}/100 under {run.marketRegime} regime). Capital preservation is prioritized over speculative bidding.
+                  </p>
+                </div>
               </div>
-            </div>
-          </Card>
+            </Card>
+          )
         ) : (
           <Card className="border border-border/40 bg-card/40 p-6 rounded-2xl">
             <div className="flex items-start gap-4">
@@ -674,15 +702,39 @@ export default function IpoIntelligenceClient() {
                 <CardContent className="space-y-3 text-xs">
                   <div className="flex items-center justify-between bg-muted/30 p-2.5 rounded-lg">
                     <div>
-                      <span className="text-muted-foreground">Estimated GMP</span>
-                      <p className="text-sm font-bold text-emerald-400 mt-0.5">
-                        +{ipo.expectedListingGain.toFixed(1)}% (₹{ipo.gmpAmount})
+                      <span className="text-muted-foreground">QIB Demand</span>
+                      <p className={`text-sm font-bold mt-0.5 ${ipo.qibSub >= 5 ? "text-emerald-400" : ipo.qibSub < 1.5 && ipo.actionTiming !== "WAIT_FOR_DAY_3" ? "text-rose-400" : "text-foreground"}`}>
+                        {ipo.qibSub.toFixed(2)}x
+                        {ipo.qibMfSharePct != null && ipo.qibMfSharePct > 0 ? ` (MF ${ipo.qibMfSharePct.toFixed(0)}%)` : ""}
                       </p>
                     </div>
                     <div className="text-right">
                       <span className="text-muted-foreground">Total Demand</span>
                       <p className="text-sm font-bold text-foreground mt-0.5">{ipo.totalSub}x</p>
                     </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {ipo.actionTiming === "WAIT_FOR_DAY_3" && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25">
+                        Preliminary · Wait Day 3
+                      </span>
+                    )}
+                    {ipo.freshIssuePct != null && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-muted/50 text-foreground border border-border/40">
+                        {Math.round(ipo.freshIssuePct)}% Fresh
+                      </span>
+                    )}
+                    {ipo.hasAnchor === true && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
+                        Anchor{ipo.anchorSizeCr ? ` ₹${Math.round(ipo.anchorSizeCr)} Cr` : ""}
+                      </span>
+                    )}
+                    {ipo.isHighRiskSme && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                        SME High Risk
+                      </span>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-muted-foreground">
@@ -702,7 +754,10 @@ export default function IpoIntelligenceClient() {
                   </div>
 
                   <div className="pt-2 flex items-center justify-between border-t border-border/30">
-                    <span className="text-[11px] text-muted-foreground">Score: {ipo.score.totalScore}/100</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Score: {ipo.score.totalScore}/100
+                      {ipo.dataConfidence && ipo.dataConfidence !== "HIGH" ? " · Valuation pending" : ""}
+                    </span>
                     <Button
                       size="sm"
                       variant="outline"
