@@ -193,4 +193,4 @@ Whenever a task modifies files under `mobile/`, bump the mobile version in the s
   - **No bump**: Pure doc, comment, or test-only changes.
   - If a task mixes a feature and a fix, bump `MINOR` once (unless the user specifies otherwise).
 * **Mandatory callout**: `mobile/app.json` sets `"runtimeVersion": { "policy": "appVersion" }` and `.github/workflows/mobile-ota-update.yml` publishes OTA updates on pushes to `mobile/**`. Whenever you bump `expo.version`, explicitly remind the user in your final reply that older installed APKs will stop receiving OTA updates until a new APK is built and installed (and note if a native rebuild is required, e.g., for `google-services.json`, native plugins, or icon/splash changes).
-* **Pending next native APK version**: `2.6.0` (currently pinned at `1.0.0` so OTA updates reach the installed Dec 25 `1.0.0` APK; bump to `2.6.0` when building the next native APK).
+* **Pending next native APK version**: `2.8.0` (currently pinned at `2.7.0` so OTA updates reach the installed `2.7.0` APK; bump to `2.8.0` when building the next native APK).

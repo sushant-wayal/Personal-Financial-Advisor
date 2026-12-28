@@ -427,7 +427,19 @@ export default function HomeScreen() {
   const [monthEndForecast, setMonthEndForecast] = useState<{
     balance: number;
     remainingDays?: number;
+    expectedRemainingIncome?: number;
+    expectedRemainingScheduled?: number;
+    expectedRemainingVariable?: number;
+    rangeLow?: number;
+    rangeHigh?: number;
+    confidenceLevel?: "HIGH" | "MEDIUM" | "LOW";
+    weekendFactor?: number;
+    scheduledItems?: Array<{ label: string; amount: number; dueDate: string }>;
+    pendingInflows?: Array<{ label: string; amount: number; expectedDate: string }>;
+    salaryStatus?: string;
+    salaryExpectedDay?: number | null;
   } | null>(null);
+  const [forecastExpanded, setForecastExpanded] = useState(false);
 
   const load = useCallback(async (force = false) => {
     try {
@@ -455,14 +467,23 @@ export default function HomeScreen() {
       fetch(apiUrl("/api/prediction/monthEnd"))
         .then((r) => (r.ok ? r.json() : null))
         .then((json) => {
-          const val = json?.result?.currentBalance;
+          const res = json?.result;
+          const val = res?.currentBalance;
           if (typeof val === "number" && Number.isFinite(val)) {
             setMonthEndForecast({
               balance: val,
-              remainingDays:
-                typeof json?.result?.remainingDays === "number"
-                  ? json.result.remainingDays
-                  : undefined,
+              remainingDays: typeof res?.remainingDays === "number" ? res.remainingDays : undefined,
+              expectedRemainingIncome: typeof res?.expectedRemainingIncome === "number" ? res.expectedRemainingIncome : undefined,
+              expectedRemainingScheduled: typeof res?.expectedRemainingScheduled === "number" ? res.expectedRemainingScheduled : undefined,
+              expectedRemainingVariable: typeof res?.expectedRemainingVariable === "number" ? res.expectedRemainingVariable : undefined,
+              rangeLow: typeof res?.range?.low === "number" ? res.range.low : undefined,
+              rangeHigh: typeof res?.range?.high === "number" ? res.range.high : undefined,
+              confidenceLevel: res?.confidence?.level,
+              weekendFactor: typeof res?.weekendFactor === "number" ? res.weekendFactor : undefined,
+              scheduledItems: Array.isArray(res?.scheduledItems) ? res.scheduledItems : undefined,
+              pendingInflows: Array.isArray(res?.pendingInflows) ? res.pendingInflows : undefined,
+              salaryStatus: res?.salaryInfo?.status,
+              salaryExpectedDay: res?.salaryInfo?.expectedDay ?? null,
             });
           }
         })
@@ -703,28 +724,127 @@ export default function HomeScreen() {
               </View>
             </View>
             {monthEndForecast !== null ? (
-              <View style={[styles.forecastStrip, { borderTopColor: colors.divider }]}>
-                <Text style={[styles.forecastLabel, { color: colors.textMuted }]}>
-                  Month-end forecast
-                  {typeof monthEndForecast.remainingDays === "number"
-                    ? ` · ${monthEndForecast.remainingDays}d left`
-                    : ""}
-                </Text>
-                <Text
-                  style={[
-                    styles.forecastValue,
-                    {
-                      color:
-                        typeof balance === "number"
-                          ? monthEndForecast.balance >= balance
-                            ? colors.pos
-                            : colors.neg
-                          : colors.textPrimary,
-                    },
-                  ]}
+              <View style={[styles.forecastWrap, { borderTopColor: colors.divider }]}>
+                <Pressable
+                  onPress={() => setForecastExpanded((v) => !v)}
+                  style={styles.forecastStrip}
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle month-end forecast breakdown"
                 >
-                  {formatCompactINR(monthEndForecast.balance, currencyCode)}
-                </Text>
+                  <View style={styles.forecastLeft}>
+                    <Text style={[styles.forecastLabel, { color: colors.textMuted }]}>
+                      Month-end forecast
+                      {typeof monthEndForecast.remainingDays === "number"
+                        ? ` · ${monthEndForecast.remainingDays}d left`
+                        : ""}
+                    </Text>
+                    {monthEndForecast.confidenceLevel ? (
+                      <Text
+                        style={[
+                          styles.forecastBadge,
+                          {
+                            color:
+                              monthEndForecast.confidenceLevel === "HIGH"
+                                ? colors.pos
+                                : monthEndForecast.confidenceLevel === "MEDIUM"
+                                  ? colors.accent
+                                  : colors.neg,
+                          },
+                        ]}
+                      >
+                        {monthEndForecast.confidenceLevel}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.forecastRight}>
+                    <Text
+                      style={[
+                        styles.forecastValue,
+                        {
+                          color:
+                            typeof balance === "number"
+                              ? monthEndForecast.balance >= balance
+                                ? colors.pos
+                                : colors.neg
+                              : colors.textPrimary,
+                        },
+                      ]}
+                    >
+                      {formatCompactINR(monthEndForecast.balance, currencyCode)}
+                    </Text>
+                    <Text style={[styles.forecastChevron, { color: colors.textMuted }]}>
+                      {forecastExpanded ? "▲" : "▼"}
+                    </Text>
+                  </View>
+                </Pressable>
+                {forecastExpanded ? (
+                  <View style={styles.forecastDetail}>
+                    {typeof monthEndForecast.rangeLow === "number" &&
+                    typeof monthEndForecast.rangeHigh === "number" ? (
+                      <Text style={[styles.forecastHint, { color: colors.textMuted }]}>
+                        Range {formatCompactINR(monthEndForecast.rangeLow, currencyCode)} –{" "}
+                        {formatCompactINR(monthEndForecast.rangeHigh, currencyCode)}
+                      </Text>
+                    ) : null}
+                    <View style={styles.forecastLine}>
+                      <Text style={[styles.forecastDetailLabel, { color: colors.textMuted }]}>
+                        Expected income
+                        {monthEndForecast.salaryStatus === "overdue"
+                          ? " (delayed)"
+                          : monthEndForecast.salaryStatus === "received"
+                            ? " (salary received)"
+                            : monthEndForecast.salaryExpectedDay
+                              ? ` (day ${monthEndForecast.salaryExpectedDay})`
+                              : ""}
+                      </Text>
+                      <Text style={[styles.forecastDetailVal, { color: colors.pos }]}>
+                        +{formatCompactINR(monthEndForecast.expectedRemainingIncome ?? 0, currencyCode)}
+                      </Text>
+                    </View>
+                    <View style={styles.forecastLine}>
+                      <Text style={[styles.forecastDetailLabel, { color: colors.textMuted }]}>
+                        Scheduled bills & EMIs ({monthEndForecast.scheduledItems?.length ?? 0})
+                      </Text>
+                      <Text style={[styles.forecastDetailVal, { color: colors.neg }]}>
+                        −{formatCompactINR(monthEndForecast.expectedRemainingScheduled ?? 0, currencyCode)}
+                      </Text>
+                    </View>
+                    <View style={styles.forecastLine}>
+                      <Text style={[styles.forecastDetailLabel, { color: colors.textMuted }]}>
+                        Variable spend
+                        {typeof monthEndForecast.weekendFactor === "number" &&
+                        Math.abs(monthEndForecast.weekendFactor - 1) >= 0.1
+                          ? ` (${monthEndForecast.weekendFactor.toFixed(1)}× wknd)`
+                          : ""}
+                      </Text>
+                      <Text style={[styles.forecastDetailVal, { color: colors.neg }]}>
+                        −{formatCompactINR(monthEndForecast.expectedRemainingVariable ?? 0, currencyCode)}
+                      </Text>
+                    </View>
+                    {monthEndForecast.scheduledItems && monthEndForecast.scheduledItems.length > 0 ? (
+                      <View style={[styles.forecastItemsBox, { borderTopColor: colors.divider }]}>
+                        {monthEndForecast.scheduledItems.slice(0, 4).map((item, idx) => (
+                          <View key={`${item.label}-${item.dueDate}-${idx}`} style={styles.forecastLine}>
+                            <Text style={[styles.forecastHint, { color: colors.textSecondary }]} numberOfLines={1}>
+                              {item.label} · {item.dueDate.slice(5)}
+                            </Text>
+                            <Text style={[styles.forecastHint, { color: colors.textSecondary }]}>
+                              −{formatCompactINR(item.amount, currencyCode)}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                    {monthEndForecast.pendingInflows && monthEndForecast.pendingInflows.length > 0 ? (
+                      <Text style={[styles.forecastHint, { color: colors.textMuted }]}>
+                        Pending inflows (not counted):{" "}
+                        {monthEndForecast.pendingInflows
+                          .map((inf) => `${inf.label} +${formatCompactINR(inf.amount, currencyCode)}`)
+                          .join(" · ")}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </TonalCard>
@@ -1077,9 +1197,20 @@ const styles = StyleSheet.create({
   heroMeta: { fontFamily: "Inter", fontSize: 12, fontVariant: ["tabular-nums"] },
   metricsCardOuter: { overflow: "hidden" },
   metricsRow: { flexDirection: "row", paddingVertical: 14, paddingHorizontal: 14 },
-  forecastStrip: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth },
+  forecastWrap: { borderTopWidth: StyleSheet.hairlineWidth },
+  forecastStrip: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingVertical: 9 },
+  forecastLeft: { flexDirection: "row", alignItems: "center", gap: 6 },
+  forecastRight: { flexDirection: "row", alignItems: "center", gap: 6 },
   forecastLabel: { fontFamily: "Inter", fontSize: 11, fontWeight: "500" },
+  forecastBadge: { fontFamily: "Inter", fontSize: 9, fontWeight: "700", letterSpacing: 0.4 },
   forecastValue: { fontFamily: "Inter", fontSize: 12, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  forecastChevron: { fontSize: 9 },
+  forecastDetail: { paddingHorizontal: 20, paddingBottom: 12, gap: 5 },
+  forecastLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  forecastDetailLabel: { fontFamily: "Inter", fontSize: 11, flex: 1 },
+  forecastDetailVal: { fontFamily: "Inter", fontSize: 11, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  forecastItemsBox: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 6, marginTop: 2, gap: 3 },
+  forecastHint: { fontFamily: "Inter", fontSize: 10, fontVariant: ["tabular-nums"] },
   metricCol: { flex: 1, paddingHorizontal: 6 },
   metricDivider: { borderLeftWidth: StyleSheet.hairlineWidth, paddingLeft: 12 },
   metricLabel: { fontFamily: "Inter", fontSize: 11 },

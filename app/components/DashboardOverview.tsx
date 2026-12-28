@@ -88,7 +88,31 @@ async function fetchRunway() {
     };
 }
 
+type MonthEndForecast = {
+    liveBalance: number;
+    currentBalance: number;
+    remainingDays: number;
+    expectedRemainingIncome: number;
+    expectedRemainingExpense: number;
+    expectedRemainingScheduled: number;
+    expectedRemainingVariable: number;
+    salaryInfo?: { status: string; expectedDay: number | null; amount: number; source: string };
+    scheduledItems?: Array<{ label: string; amount: number; dueDate: string; type: string }>;
+    pendingInflows?: Array<{ label: string; amount: number; expectedDate: string; type: string }>;
+    range?: { low: number; high: number };
+    weekendFactor?: number;
+    confidence?: { level: "HIGH" | "MEDIUM" | "LOW"; score: number; reasons: string[] };
+};
+
+async function fetchMonthEndForecast(): Promise<MonthEndForecast | null> {
+    const res = await fetch('/api/prediction/monthEnd');
+    if (!res.ok) return null;
+    const d = await res.json();
+    return d.result ?? null;
+}
+
 export default function DashboardOverview() {
+    const [showForecastDetails, setShowForecastDetails] = React.useState(false);
     const { data: monthly = [], isLoading: loadingMonthly } = useQuery({ queryKey: ["monthlyTrend"], queryFn: fetchMonthly });
     const { data: categories = [], isLoading: loadingCats } = useQuery({ queryKey: ["categoryBreakdown"], queryFn: fetchCategories });
     const { data: categoryTrends = [], isLoading: loadingCategoryTrends } = useQuery({ queryKey: ["categoryTrends"], queryFn: fetchCategoryTrends });
@@ -98,6 +122,7 @@ export default function DashboardOverview() {
     const { data: savingsData, isLoading: loadingSavings } = useQuery({ queryKey: ["monthlySavingsRate"], queryFn: fetchSavingsRate });
     const { data: burnData, isLoading: loadingBurn } = useQuery({ queryKey: ["burnRate"], queryFn: fetchBurnRate });
     const { data: runwayData, isLoading: loadingRunway } = useQuery({ queryKey: ["runway"], queryFn: fetchRunway });
+    const { data: forecast } = useQuery({ queryKey: ["monthEndForecast"], queryFn: fetchMonthEndForecast });
 
     const balance = balanceData?.balance ?? 0;
     const lastMonthDelta = balanceData?.lastMonthDelta ?? 0;
@@ -230,6 +255,126 @@ export default function DashboardOverview() {
                     </Card>
                 </motion.div>
             </motion.div>
+
+            {forecast ? (
+                <Card>
+                    <CardContent className="p-4">
+                        <button
+                            type="button"
+                            onClick={() => setShowForecastDetails((v) => !v)}
+                            className="flex w-full flex-wrap items-center justify-between gap-3 text-left"
+                        >
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <span className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
+                                        Month-End Forecast · {forecast.remainingDays}d left
+                                    </span>
+                                    {forecast.confidence ? (
+                                        <span
+                                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                                forecast.confidence.level === "HIGH"
+                                                    ? "bg-emerald-500/15 text-emerald-300"
+                                                    : forecast.confidence.level === "MEDIUM"
+                                                        ? "bg-amber-500/15 text-amber-300"
+                                                        : "bg-rose-500/15 text-rose-300"
+                                            }`}
+                                        >
+                                            {forecast.confidence.level}
+                                        </span>
+                                    ) : null}
+                                </div>
+                                {forecast.range ? (
+                                    <div className="mt-1 text-xs text-slate-400">
+                                        Range: {balanceFormatter.format(forecast.range.low)} – {balanceFormatter.format(forecast.range.high)}
+                                    </div>
+                                ) : null}
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <span
+                                    className={`text-xl font-semibold ${
+                                        forecast.currentBalance >= balance ? "text-emerald-400" : "text-rose-400"
+                                    }`}
+                                >
+                                    {balanceFormatter.format(forecast.currentBalance)}
+                                </span>
+                                <span className="text-xs text-slate-400">{showForecastDetails ? "Hide ▲" : "Details ▼"}</span>
+                            </div>
+                        </button>
+
+                        {showForecastDetails ? (
+                            <div className="mt-4 space-y-3 border-t border-slate-800 pt-3 text-xs text-slate-300">
+                                <div className="grid gap-3 sm:grid-cols-3">
+                                    <div className="rounded-lg bg-slate-900/60 p-3">
+                                        <div className="text-slate-400">Expected Income</div>
+                                        <div className="mt-1 font-semibold text-emerald-400">
+                                            +{balanceFormatter.format(forecast.expectedRemainingIncome)}
+                                        </div>
+                                        {forecast.salaryInfo ? (
+                                            <div className="mt-0.5 text-[11px] text-slate-500">
+                                                Salary: {forecast.salaryInfo.status}
+                                                {forecast.salaryInfo.expectedDay ? ` (day ${forecast.salaryInfo.expectedDay})` : ""}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                    <div className="rounded-lg bg-slate-900/60 p-3">
+                                        <div className="text-slate-400">Scheduled Outflows</div>
+                                        <div className="mt-1 font-semibold text-rose-400">
+                                            -{balanceFormatter.format(forecast.expectedRemainingScheduled)}
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] text-slate-500">
+                                            {forecast.scheduledItems?.length ?? 0} bill/EMI/recurring item(s)
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg bg-slate-900/60 p-3">
+                                        <div className="text-slate-400">Variable Spend Est.</div>
+                                        <div className="mt-1 font-semibold text-rose-400">
+                                            -{balanceFormatter.format(forecast.expectedRemainingVariable)}
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] text-slate-500">
+                                            {forecast.weekendFactor && Math.abs(forecast.weekendFactor - 1) >= 0.1
+                                                ? `Weekend weighted ${forecast.weekendFactor.toFixed(2)}×`
+                                                : "Normalized daily rate"}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {forecast.scheduledItems && forecast.scheduledItems.length > 0 ? (
+                                    <div className="space-y-1">
+                                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                            Upcoming Scheduled Debits
+                                        </div>
+                                        <div className="divide-y divide-slate-800/80 rounded-lg border border-slate-800/80">
+                                            {forecast.scheduledItems.slice(0, 6).map((item, idx) => (
+                                                <div key={`${item.label}-${item.dueDate}-${idx}`} className="flex items-center justify-between px-3 py-1.5">
+                                                    <span>
+                                                        {item.label} <span className="text-slate-500">· {item.dueDate.slice(5)}</span>
+                                                    </span>
+                                                    <span className="font-medium text-rose-300">-{balanceFormatter.format(item.amount)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ) : null}
+
+                                {forecast.pendingInflows && forecast.pendingInflows.length > 0 ? (
+                                    <div className="text-[11px] text-slate-400">
+                                        Not counted (uncertain):{" "}
+                                        {forecast.pendingInflows
+                                            .map((inf) => `${inf.label} (+${balanceFormatter.format(inf.amount)}, ${inf.expectedDate.slice(5)})`)
+                                            .join(" · ")}
+                                    </div>
+                                ) : null}
+
+                                {forecast.confidence?.reasons && forecast.confidence.reasons.length > 0 ? (
+                                    <div className="text-[11px] text-slate-500">
+                                        {forecast.confidence.reasons.join(" · ")}
+                                    </div>
+                                ) : null}
+                            </div>
+                        ) : null}
+                    </CardContent>
+                </Card>
+            ) : null}
 
             <AIInsightsPreview />
 
