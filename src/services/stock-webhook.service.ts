@@ -114,9 +114,185 @@ function findMatchingStock<T extends { symbol: string }>(
     return undefined;
 }
 
+const RECONCILE_WINDOW_BEFORE_MS = 24 * 60 * 60 * 1000;
+const RECONCILE_WINDOW_AFTER_MS = 5 * 24 * 60 * 60 * 1000;
+const CROSS_SOURCE_WINDOW_MS = 4 * 24 * 60 * 60 * 1000;
+const MAX_PROCESSED_IDS = 40;
+
+type StockEmailSource = "depository" | "broker";
+type TradeMarkerSource = StockEmailSource | "manual";
+
 function hasProcessedMessage(processedIds: string[] | undefined, messageId: string | undefined, keys: string[]): boolean {
     if (!messageId || !Array.isArray(processedIds)) return false;
     return keys.some((k) => processedIds.includes(k));
+}
+
+function formatTradeMarker(
+    source: TradeMarkerSource,
+    type: "BUY" | "SELL",
+    quantity: number,
+    eventTimeMs: number,
+    consumedSources: string[] = [],
+): string {
+    return `trade:${source}:${type}:${quantity}:${eventTimeMs}:${consumedSources.join(",")}`;
+}
+
+function parseTradeMarker(entry: string): {
+    markerSource: string;
+    markerType: string;
+    markerQty: number;
+    markerTime: number;
+    consumedSources: string[];
+} | null {
+    if (!entry.startsWith("trade:")) return null;
+    const parts = entry.split(":");
+    if (parts.length !== 5 && parts.length !== 6) return null;
+    const [, markerSource, markerType, markerQtyRaw, markerTimeRaw, consumedRaw = ""] = parts;
+    const markerQty = Number(markerQtyRaw);
+    const markerTime = Number(markerTimeRaw);
+    if (!Number.isFinite(markerQty) || !Number.isFinite(markerTime)) return null;
+    const consumedSources = consumedRaw ? consumedRaw.split(",").filter(Boolean) : [];
+    return { markerSource, markerType, markerQty, markerTime, consumedSources };
+}
+
+async function consumeDuplicateTradeMarker(
+    stock: { id: string; processedMessageIds: string[] },
+    source: StockEmailSource,
+    type: "BUY" | "SELL",
+    quantity: number,
+    eventTimeMs: number,
+    effectiveMessageId: string | undefined,
+): Promise<boolean> {
+    const ids = Array.isArray(stock.processedMessageIds) ? [...stock.processedMessageIds] : [];
+    const matchIdx = ids.findIndex((entry) => {
+        const parsed = parseTradeMarker(entry);
+        if (!parsed) return false;
+        if (parsed.markerSource === source || parsed.markerType !== type) return false;
+        if (parsed.consumedSources.includes(source)) return false;
+        if (Math.abs(parsed.markerQty - quantity) >= 1e-6) return false;
+        if (parsed.markerSource === "manual") {
+            return eventTimeMs >= parsed.markerTime - RECONCILE_WINDOW_BEFORE_MS
+                && eventTimeMs <= parsed.markerTime + RECONCILE_WINDOW_AFTER_MS;
+        }
+        return Math.abs(eventTimeMs - parsed.markerTime) <= CROSS_SOURCE_WINDOW_MS;
+    });
+
+    if (matchIdx === -1) return false;
+
+    const parsed = parseTradeMarker(ids[matchIdx]);
+    if (parsed) {
+        ids[matchIdx] = formatTradeMarker(
+            parsed.markerSource as TradeMarkerSource,
+            type,
+            parsed.markerQty,
+            parsed.markerTime,
+            [...parsed.consumedSources, source],
+        );
+    }
+    if (effectiveMessageId && !ids.includes(effectiveMessageId)) {
+        ids.push(effectiveMessageId);
+    }
+    const updatedMessageIds = ids.slice(-MAX_PROCESSED_IDS);
+    await prisma.stock.update({
+        where: { id: stock.id },
+        data: { processedMessageIds: updatedMessageIds },
+    });
+    stock.processedMessageIds = updatedMessageIds;
+    return true;
+}
+
+async function consumeMatchingRecordedSignal(
+    symbol: string,
+    source: StockEmailSource,
+    type: "BUY" | "SELL",
+    quantity: number,
+    eventTimeMs: number,
+): Promise<boolean> {
+    const recItemModel = (prisma as unknown as { stockRecommendationItem?: typeof prisma.stockRecommendationItem }).stockRecommendationItem;
+    if (!recItemModel) return false;
+
+    const targetStatus = type === "BUY" ? "INVESTED" : "SOLD";
+    const items = await recItemModel.findMany({
+        where: {
+            symbol: { equals: symbol, mode: "insensitive" },
+            type,
+            status: targetStatus,
+        },
+    });
+
+    for (const item of items) {
+        let detail: Record<string, unknown> = {};
+        try {
+            detail = JSON.parse(item.detail || "{}");
+        } catch {
+            detail = {};
+        }
+
+        const reconciledSources = Array.isArray(detail.reconciledSources)
+            ? detail.reconciledSources.filter((s): s is string => typeof s === "string")
+            : [];
+        if (reconciledSources.includes(source)) continue;
+
+        const itemQty = type === "BUY"
+            ? Number(detail.quantity ?? 1)
+            : Number(detail.soldQuantity ?? detail.sellQuantity ?? 0);
+        if (!Number.isFinite(itemQty) || itemQty <= 0 || Math.abs(itemQty - quantity) >= 1e-6) continue;
+
+        const recordedAt = type === "BUY"
+            ? (item.investedAt ? new Date(item.investedAt).getTime() : (detail.investedAt ? Date.parse(String(detail.investedAt)) : NaN))
+            : (detail.soldAt ? Date.parse(String(detail.soldAt)) : NaN);
+        if (!Number.isFinite(recordedAt)) continue;
+
+        if (eventTimeMs >= recordedAt - RECONCILE_WINDOW_BEFORE_MS && eventTimeMs <= recordedAt + RECONCILE_WINDOW_AFTER_MS) {
+            await recItemModel.update({
+                where: { id: item.id },
+                data: {
+                    detail: JSON.stringify({
+                        ...detail,
+                        reconciledSources: [...reconciledSources, source],
+                    }),
+                },
+            });
+            return true;
+        }
+    }
+
+    return false;
+}
+
+async function reconcileEmailTrade(params: {
+    stock: { id: string; symbol: string; processedMessageIds: string[] };
+    source: StockEmailSource;
+    type: "BUY" | "SELL";
+    quantity: number;
+    eventTimeMs: number;
+    effectiveMessageId?: string;
+}): Promise<string | null> {
+    const { stock, source, type, quantity, eventTimeMs, effectiveMessageId } = params;
+
+    if (await consumeMatchingRecordedSignal(stock.symbol, source, type, quantity, eventTimeMs)) {
+        await recordProcessedMessageId(stock, effectiveMessageId);
+        return `already recorded via ${type.toLowerCase()} signal`;
+    }
+
+    if (await consumeDuplicateTradeMarker(stock, source, type, quantity, eventTimeMs, effectiveMessageId)) {
+        return "already recorded via another source";
+    }
+
+    return null;
+}
+
+async function recordProcessedMessageId(
+    stock: { id: string; processedMessageIds: string[] },
+    effectiveMessageId: string | undefined,
+): Promise<void> {
+    if (!effectiveMessageId || stock.processedMessageIds.includes(effectiveMessageId)) return;
+    const updatedMessageIds = [...stock.processedMessageIds, effectiveMessageId].slice(-MAX_PROCESSED_IDS);
+    await prisma.stock.update({
+        where: { id: stock.id },
+        data: { processedMessageIds: updatedMessageIds },
+    });
+    stock.processedMessageIds = updatedMessageIds;
 }
 
 function extractBrokerTradeType(text: string): "BUY" | "SELL" | null {
@@ -159,8 +335,9 @@ async function applyStockEmailUpdate(params: {
     type: "BUY" | "SELL";
     quantity: number;
     effectiveMessageId?: string;
+    tradeMarker?: string;
 }) {
-    const { stock, type, quantity, effectiveMessageId } = params;
+    const { stock, type, quantity, effectiveMessageId, tradeMarker } = params;
     const isSell = type === "SELL";
     const updatedQty = isSell
         ? Math.max(0, stock.currentQuantity - quantity)
@@ -175,8 +352,9 @@ async function applyStockEmailUpdate(params: {
         ? 0
         : (avgBuy != null && avgBuy > 0 ? Number((updatedQty * avgBuy).toFixed(2)) : stock.investedAmount);
 
-    const updatedMessageIds = effectiveMessageId
-        ? [...(stock.processedMessageIds || []), effectiveMessageId].slice(-20)
+    const newEntries = [effectiveMessageId, tradeMarker].filter((v): v is string => Boolean(v));
+    const updatedMessageIds = newEntries.length > 0
+        ? [...(stock.processedMessageIds || []), ...newEntries].slice(-MAX_PROCESSED_IDS)
         : (stock.processedMessageIds || []);
 
     console.info(`[stock-webhook] Updating quantity for ${stock.symbol}: ${stock.currentQuantity} -> ${updatedQty} (${type} ${quantity})`);
@@ -256,17 +434,44 @@ export async function ingestStockEmailAlert(input: IngestStockEmailInput): Promi
                 continue;
             }
 
+            const eventTimeMs = item.timestamp?.getTime() ?? input.timestamp?.getTime() ?? Date.now();
+            const skipReason = await reconcileEmailTrade({
+                stock: matchedStock,
+                source: "depository",
+                type: item.type,
+                quantity: item.quantity,
+                eventTimeMs,
+                effectiveMessageId: effectiveMsgId,
+            });
+            if (skipReason) {
+                console.info(`[stock-webhook] Skipping ${matchedStock.symbol} ${item.type} ${item.quantity} (${skipReason})`);
+                result.skippedCount++;
+                result.stocks.push({
+                    symbol: matchedStock.symbol,
+                    isin: item.isin,
+                    type: item.type,
+                    quantity: item.quantity,
+                    newQuantity: matchedStock.currentQuantity,
+                    action: "SKIPPED",
+                });
+                continue;
+            }
+
+            const tradeMarker = formatTradeMarker("depository", item.type, item.quantity, eventTimeMs);
             const newQty = await applyStockEmailUpdate({
                 stock: matchedStock,
                 type: item.type,
                 quantity: item.quantity,
                 effectiveMessageId: effectiveMsgId,
+                tradeMarker,
             });
             // Keep in-memory copy fresh if multiple items in same email touch same symbol
             matchedStock.currentQuantity = newQty;
-            if (effectiveMsgId) {
-                matchedStock.processedMessageIds = [...(matchedStock.processedMessageIds || []), effectiveMsgId].slice(-20);
-            }
+            matchedStock.processedMessageIds = [
+                ...(matchedStock.processedMessageIds || []),
+                ...(effectiveMsgId ? [effectiveMsgId] : []),
+                tradeMarker,
+            ].slice(-MAX_PROCESSED_IDS);
 
             result.updatedCount++;
             result.stocks.push({
@@ -325,11 +530,35 @@ export async function ingestStockEmailAlert(input: IngestStockEmailInput): Promi
         return result;
     }
 
+    const eventTimeMs = input.timestamp?.getTime() ?? Date.now();
+    const skipReason = await reconcileEmailTrade({
+        stock: matchedStock,
+        source: "broker",
+        type: tradeType,
+        quantity: qty,
+        eventTimeMs,
+        effectiveMessageId: effectiveMsgId,
+    });
+    if (skipReason) {
+        console.info(`[stock-webhook] Skipping ${matchedStock.symbol} ${tradeType} ${qty} (${skipReason})`);
+        result.skippedCount++;
+        result.stocks.push({
+            symbol: matchedStock.symbol,
+            type: tradeType,
+            quantity: qty,
+            newQuantity: matchedStock.currentQuantity,
+            action: "SKIPPED",
+        });
+        return result;
+    }
+
+    const tradeMarker = formatTradeMarker("broker", tradeType, qty, eventTimeMs);
     const newQty = await applyStockEmailUpdate({
         stock: matchedStock,
         type: tradeType,
         quantity: qty,
         effectiveMessageId: effectiveMsgId,
+        tradeMarker,
     });
 
     result.updatedCount++;

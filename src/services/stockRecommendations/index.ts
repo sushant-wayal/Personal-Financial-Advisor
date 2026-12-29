@@ -1262,6 +1262,11 @@ export async function executeStockSell(params: {
         ? Number((remainingQuantity * existingStock.avgBuyPrice).toFixed(2))
         : existingStock.investedAmount);
 
+    const updatedMessageIds = [
+      ...(existingStock.processedMessageIds || []),
+      `trade:manual:SELL:${sellQty}:${Date.now()}`,
+    ].slice(-40);
+
     await prisma.stock.update({
       where: { id: existingStock.id },
       data: {
@@ -1269,6 +1274,7 @@ export async function executeStockSell(params: {
         ...(executedPrice > 0 ? { currentPrice: executedPrice } : {}),
         currentWorth: updatedWorth,
         investedAmount: updatedInvested,
+        processedMessageIds: updatedMessageIds,
       },
     });
   }
