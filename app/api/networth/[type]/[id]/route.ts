@@ -63,6 +63,16 @@ export async function PUT(
             data.currentQuantity = 0;
             data.currentWorth = 0;
             data.investedAmount = 0;
+        } else if (type === "stock" && data.currentQuantity !== undefined && data.investedAmount === undefined) {
+            const existing = await prisma.stock.findUnique({ where: { id }, select: { avgBuyPrice: true, currentPrice: true } });
+            const qty = Number(data.currentQuantity);
+            const avgBuy = data.avgBuyPrice !== undefined ? Number(data.avgBuyPrice) : existing?.avgBuyPrice;
+            if (avgBuy != null && avgBuy > 0) {
+                data.investedAmount = Number((qty * avgBuy).toFixed(2));
+            }
+            if (data.currentWorth === undefined && existing?.currentPrice != null && existing.currentPrice > 0) {
+                data.currentWorth = Number((qty * existing.currentPrice).toFixed(2));
+            }
         }
 
         // @ts-expect-error - dynamic model name in prisma
