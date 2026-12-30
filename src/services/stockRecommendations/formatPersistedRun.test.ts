@@ -336,6 +336,10 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     expect(hold.dayChange).toBe(2);
     expect(hold.dayChangePnl).toBe(2);
     expect(hold.dayChangePct).toBe(0.14);
+    expect(hold.entryPrice).toBe(1400);
+    expect(hold.targetPrice).toBe(1512);
+    expect(hold.stopLoss).toBe(1316);
+    expect(hold.rationale).toBe("Solid momentum");
   });
 
   it("dynamically synchronizes stale HOLD item cost basis using liveStocks", () => {

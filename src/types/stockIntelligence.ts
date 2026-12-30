@@ -342,6 +342,10 @@ export type HoldRecommendation = {
   originalThesis: string;
   currentSignal: string;
   updatedStopLoss: number | null;
+  entryPrice?: number | null;
+  targetPrice?: number | null;
+  stopLoss?: number | null;
+  rationale?: string | null;
   exitConditions: string[];
   reasonsToHold: string[];
   conditionsToChange: string[];
@@ -362,6 +366,10 @@ export type SellRecommendation = {
   latestPrice: number;
   latestPriceTimestamp: Date;
   averageCost: number | null;
+  entryPrice?: number | null;
+  targetPrice?: number | null;
+  stopLoss?: number | null;
+  rationale?: string | null;
   realizedPnlEstimate: number | null;
   reason: string;
   trigger: string;

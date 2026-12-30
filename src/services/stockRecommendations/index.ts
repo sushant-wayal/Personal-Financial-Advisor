@@ -620,13 +620,15 @@ export async function generateDailyRecommendations(options?: {
       } catch {}
     }
 
+    const targetPrice = Number((avgCost * 1.08).toFixed(2)); // 8% initial target proxy
+
     // Evaluate exit rules with real technical indicators
     const exitEval = evaluateExitRules(
       st.symbol,
       avgCost,
       currentPrice,
       establishedStop,
-      avgCost * 1.08, // 8% initial target proxy
+      targetPrice,
       holdingDays,
       STRATEGY_CONFIGS.TREND_PULLBACK.maxHoldingDays,
       indicators,
@@ -647,6 +649,10 @@ export async function generateDailyRecommendations(options?: {
         latestPrice: currentPrice,
         latestPriceTimestamp: latestBar?.retrievedAt ?? now,
         averageCost: Number(avgCost.toFixed(2)),
+        entryPrice: Number(avgCost.toFixed(2)),
+        targetPrice,
+        stopLoss: finalStopLoss,
+        rationale: exitEval.reason,
         realizedPnlEstimate: Number(unrealizedPnl.toFixed(2)),
         reason: exitEval.reason,
         trigger: exitEval.trigger,
@@ -661,6 +667,10 @@ export async function generateDailyRecommendations(options?: {
         timestamp: now,
         quantity: Math.floor(st.currentQuantity),
         averageCost: Number(avgCost.toFixed(2)),
+        entryPrice: Number(avgCost.toFixed(2)),
+        targetPrice,
+        stopLoss: finalStopLoss,
+        rationale: exitEval.reason,
         investedAmount: Number(totalInvested.toFixed(2)),
         latestPrice: currentPrice,
         latestPriceTimestamp: latestBar?.retrievedAt ?? now,
@@ -1109,6 +1119,30 @@ export function formatPersistedRun(
             heldQuantity: heldQty,
             sellQuantity: sellQty,
             isFullExit: sellQty >= heldQty,
+          };
+        }
+
+        // Normalize entry/target/stop/rationale for HOLD & SELL so clients (incl. older mobile APKs) never show blank fields
+        if (parsed.type === "HOLD" || parsed.type === "SELL") {
+          const avgCostVal = (positionUpdates as { averageCost?: number }).averageCost
+            ?? parsed.averageCost
+            ?? (liveStock?.avgBuyPrice != null && liveStock.avgBuyPrice > 0 ? Number(liveStock.avgBuyPrice.toFixed(2)) : null)
+            ?? null;
+          const entryPrice = parsed.entryPrice ?? (avgCostVal != null && avgCostVal > 0 ? Number(avgCostVal.toFixed(2)) : null);
+          const targetPrice = parsed.targetPrice ?? (avgCostVal != null && avgCostVal > 0 ? Number((avgCostVal * 1.08).toFixed(2)) : null);
+          const stopLoss = parsed.stopLoss
+            ?? (parsed.type === "HOLD" ? parsed.updatedStopLoss : null)
+            ?? (avgCostVal != null && avgCostVal > 0 ? Number((avgCostVal * 0.94).toFixed(2)) : null);
+          const rationale = parsed.rationale
+            ?? (parsed.type === "SELL" ? parsed.reason : parsed.reasonsToHold?.[0])
+            ?? null;
+
+          positionUpdates = {
+            ...positionUpdates,
+            entryPrice,
+            targetPrice,
+            stopLoss,
+            rationale,
           };
         }
 

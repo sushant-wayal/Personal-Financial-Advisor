@@ -982,6 +982,12 @@ export default function StockIntelligenceClient() {
                             </span>
                           </div>
                         )}
+                        {hold.targetPrice != null && hold.targetPrice > 0 && (
+                          <div className="flex justify-between">
+                            <span className="text-muted-foreground">Target:</span>
+                            <span className="font-medium text-emerald-400">₹{formatDecimal(hold.targetPrice)}</span>
+                          </div>
+                        )}
                         <div className="flex justify-between">
                           <span className="text-muted-foreground">Updated Stop:</span>
                           <span className="font-medium text-rose-400">₹{formatDecimal(hold.updatedStopLoss)}</span>
@@ -1021,6 +1027,24 @@ export default function StockIntelligenceClient() {
                         <span>Live Exit Price:</span>
                         <LiveStockTicker quote={getQuote(sell.symbol)} fallbackPrice={null} size="sm" />
                       </div>
+                      {sell.averageCost != null && sell.averageCost > 0 && (
+                        <div className="flex justify-between text-muted-foreground">
+                          <span>Avg Buy Price:</span>
+                          <span className="font-medium text-foreground">₹{formatDecimal(sell.averageCost)}</span>
+                        </div>
+                      )}
+                      {sell.targetPrice != null && sell.targetPrice > 0 && (
+                        <div className="flex justify-between text-muted-foreground">
+                          <span>Target:</span>
+                          <span className="font-medium text-emerald-400">₹{formatDecimal(sell.targetPrice)}</span>
+                        </div>
+                      )}
+                      {sell.stopLoss != null && sell.stopLoss > 0 && (
+                        <div className="flex justify-between text-muted-foreground">
+                          <span>Stop Loss:</span>
+                          <span className="font-medium text-rose-400">₹{formatDecimal(sell.stopLoss)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between text-muted-foreground">
                         <span>Trigger:</span>
                         <span className="font-medium text-foreground">{sell.trigger}</span>
