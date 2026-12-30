@@ -104,4 +104,61 @@ describe("recurringCommitments", () => {
         expect(res.commitments[0].amount).toBe(20000);
         expect(res.supersededCommitments).toHaveLength(1);
     });
+
+    it("supersedes detected PG rent when a confirmed Flat Rent subscription exists and covers unmatched Rent txs", () => {
+        const now = new Date(2026, 11, 20, 12, 0, 0);
+        const txs = [
+            // Renamed flat rent tx matching confirmed subscription
+            { id: "flat-2", amount: 20000, merchant: "Flat Rent", timestamp: new Date(2026, 11, 5), categoryName: "Rent" },
+            // Older un-renamed flat rent tx
+            { id: "flat-1", amount: 20000, merchant: "Old Flat Landlord", timestamp: new Date(2026, 10, 5), categoryName: "Rent" },
+            // Historical PG rent txs (previously detected as separate recurring commitment)
+            { id: "pg-3", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 9, 5), categoryName: "Rent" },
+            { id: "pg-2", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 8, 5), categoryName: "Rent" },
+            { id: "pg-1", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 7, 5), categoryName: "Rent" },
+            // Explicit variable override stays uncovered
+            { id: "var-rent", amount: 3000, merchant: "Guest House", timestamp: new Date(2026, 11, 10), categoryName: "Rent", efClassification: "INCLUDE_VARIABLE" },
+            // Non-rent transaction stays uncovered
+            { id: "food-1", amount: 500, merchant: "Swiggy", timestamp: new Date(2026, 11, 12), categoryName: "Food" },
+        ];
+
+        const res = buildRecurringCommitments({
+            transactions: txs,
+            subscriptions: [{ id: "sub-flat", merchant: "Flat Rent", amount: 20000, interval: "monthly", active: true }],
+            subPrefs: {},
+            now,
+        });
+
+        expect(res.commitments).toHaveLength(1);
+        expect(res.commitments[0].source).toBe("confirmed");
+        expect(res.commitments[0].category).toBe("Rent");
+        expect(res.matchedTxIds.has("flat-2")).toBe(true);
+        expect(res.matchedTxIds.has("flat-1")).toBe(true);
+        expect(res.matchedTxIds.has("pg-3")).toBe(true);
+        expect(res.matchedTxIds.has("pg-2")).toBe(true);
+        expect(res.matchedTxIds.has("pg-1")).toBe(true);
+        expect(res.matchedTxIds.has("var-rent")).toBe(false);
+        expect(res.matchedTxIds.has("food-1")).toBe(false);
+    });
+
+    it("infers Rent category for renamed subscription with no matching merchant txs", () => {
+        const now = new Date(2026, 11, 20, 12, 0, 0);
+        const txs = [
+            { id: "pg-1", amount: 12000, merchant: "Colive PG", timestamp: new Date(2026, 10, 5), categoryName: "Rent" },
+            { id: "pg-2", amount: 12000, merchant: "Colive PG", timestamp: new Date(2026, 9, 5), categoryName: "Rent" },
+        ];
+
+        const res = buildRecurringCommitments({
+            transactions: txs,
+            subscriptions: [{ id: "sub-flat", merchant: "House Rent", amount: 20000, interval: "monthly", active: true }],
+            subPrefs: {},
+            now,
+        });
+
+        expect(res.commitments).toHaveLength(1);
+        expect(res.commitments[0].category).toBe("Rent");
+        expect(res.commitments[0].isEssential).toBe(true);
+        expect(res.matchedTxIds.has("pg-1")).toBe(true);
+        expect(res.matchedTxIds.has("pg-2")).toBe(true);
+    });
 });

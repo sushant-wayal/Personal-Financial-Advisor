@@ -538,4 +538,61 @@ describe("efBurnRate engine", () => {
         expect(refundNormOnly.normalizedBurnRate).toBe(0);
         expect(refundNormOnly.essentialMonthlyBurnRate).toBe(4000);
     });
+
+    it("does not double-count historical PG rent in variable spend when a confirmed Flat Rent subscription is active", () => {
+        const now = new Date(2026, 11, 15, 12, 0, 0);
+        const slices = buildRollingMonthSlices(now, 6);
+        const txs: EfTransactionInput[] = [];
+
+        // 4 earlier months of PG rent (different merchant name)
+        for (let i = 0; i < 4; i++) {
+            txs.push({
+                id: `pg-${i}`,
+                amount: 12000,
+                merchant: "Old PG Stay",
+                timestamp: new Date(slices[i].start.getTime() + 2 * 24 * 60 * 60 * 1000),
+                type: "TRANSFER",
+                transactionType: "TRANSFER",
+                category: { name: "Rent" },
+            });
+        }
+        // Last month moved to flat; only 1 renamed tx matches the subscription merchant
+        txs.push({
+            id: "flat-1",
+            amount: 20000,
+            merchant: "Flat Rent",
+            timestamp: new Date(slices[5].start.getTime() + 2 * 24 * 60 * 60 * 1000),
+            type: "TRANSFER",
+            transactionType: "TRANSFER",
+            category: { name: "Rent" },
+        });
+        // Variable groceries ₹5,000 in every slice
+        slices.forEach((s, idx) => {
+            txs.push({
+                id: `groc-${idx}`,
+                amount: 5000,
+                merchant: "Blinkit",
+                timestamp: new Date(s.start.getTime() + 5 * 24 * 60 * 60 * 1000),
+                type: "DEBIT",
+                transactionType: "DEBIT",
+                category: { name: "Groceries" },
+            });
+        });
+
+        const res = computeEfBurnFromData({
+            transactions: txs,
+            earliestTxDate: new Date(2026, 4, 1),
+            subscriptions: [{ id: "sub-flat", merchant: "Flat Rent", amount: 20000, interval: "monthly", active: true }],
+            receivables: [],
+            budgets: [],
+            txOverrides: {},
+            subPrefs: {},
+            now,
+        });
+
+        expect(res.recurringMonthlyCommitments).toBe(20000);
+        expect(res.normalizedVariableMonthlyExpenses).toBe(5000);
+        expect(res.normalizedBurnRate).toBe(25000);
+        expect(res.variableCategoryBreakdown.find((c) => c.category.toLowerCase() === "rent")).toBeUndefined();
+    });
 });

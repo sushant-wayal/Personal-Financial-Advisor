@@ -260,10 +260,12 @@ export function buildRecurringCommitments(params: {
         const sortedTxs = [...merchantTxs].sort(
             (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
         );
-        const primaryCat = sortedTxs[0]?.categoryName || "Subscription";
+        const primaryCat =
+            sortedTxs[0]?.categoryName ||
+            (/\brent\b/i.test(sub.merchant) ? "Rent" : "Subscription");
         const subEssentialAllowed = sortedTxs.length > 0
             ? (sortedTxs[0].essentialCategoryAllowed ?? isEssentialCategory(primaryCat))
-            : essentialSubscriptionCategoryAllowed;
+            : (primaryCat.toLowerCase() === "rent" ? isEssentialCategory("Rent") : essentialSubscriptionCategoryAllowed);
         const isEssential = pref?.isEssential ?? subEssentialAllowed;
 
         for (const tx of sortedTxs) {
@@ -393,23 +395,33 @@ export function buildRecurringCommitments(params: {
         });
     }
 
-    // 4. Resolve overlapping Rent commitments (if user moved flats recently and paid a new landlord more recently)
+    // 4. Resolve overlapping Rent commitments (if user confirmed/renamed rent or moved flats recently)
     const rentCommitments = commitments
-        .filter((c) => c.category.toLowerCase() === "rent" && c.source === "detected")
+        .filter((c) => c.category.toLowerCase() === "rent")
         .sort((a, b) => new Date(b.lastSeen).getTime() - new Date(a.lastSeen).getTime());
 
     const supersededKeys = new Set<string>();
     const supersededCommitments: RecurringCommitmentItem[] = [];
     if (rentCommitments.length > 1) {
-        const newestRent = rentCommitments[0];
-        const newestTime = new Date(newestRent.lastSeen).getTime();
-        for (let i = 1; i < rentCommitments.length; i++) {
-            const older = rentCommitments[i];
-            const olderTime = new Date(older.lastSeen).getTime();
-            // If newer rent was paid at least 10 days after older rent (different landlord transition), retire older rent
-            if (newestTime - olderTime >= 10 * 24 * 60 * 60 * 1000) {
-                supersededKeys.add(older.id);
-                supersededCommitments.push({ ...older, superseded: true });
+        const hasConfirmedOrManualRent = rentCommitments.some((c) => c.source !== "detected");
+        if (hasConfirmedOrManualRent) {
+            for (const rent of rentCommitments) {
+                if (rent.source === "detected") {
+                    supersededKeys.add(rent.id);
+                    supersededCommitments.push({ ...rent, superseded: true });
+                }
+            }
+        } else {
+            const newestRent = rentCommitments[0];
+            const newestTime = new Date(newestRent.lastSeen).getTime();
+            for (let i = 1; i < rentCommitments.length; i++) {
+                const older = rentCommitments[i];
+                const olderTime = new Date(older.lastSeen).getTime();
+                // If newer rent was paid at least 10 days after older rent (different landlord transition), retire older rent
+                if (newestTime - olderTime >= 10 * 24 * 60 * 60 * 1000) {
+                    supersededKeys.add(older.id);
+                    supersededCommitments.push({ ...older, superseded: true });
+                }
             }
         }
     }
@@ -417,6 +429,15 @@ export function buildRecurringCommitments(params: {
     const activeCommitments = commitments
         .filter((c) => !supersededKeys.has(c.id))
         .sort((a, b) => b.monthlyEquivalent - a.monthlyEquivalent);
+
+    // Prevent historical/renamed Rent transactions (e.g. old PG rent) from leaking into variable burn alongside an active Rent commitment.
+    if (activeCommitments.some((c) => c.category.toLowerCase() === "rent")) {
+        for (const tx of transactions) {
+            if (tx.categoryName.toLowerCase() === "rent" && tx.efClassification !== "INCLUDE_VARIABLE") {
+                matchedTxIds.add(tx.id);
+            }
+        }
+    }
 
     return {
         commitments: activeCommitments,
