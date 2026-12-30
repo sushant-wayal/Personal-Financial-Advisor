@@ -177,7 +177,7 @@ export function buildStockNotificationContent(
  */
 export async function notifyStockSignalsIfNew(params: {
   sessionDate: string;
-  recommendations: Array<{ type: string; symbol: string; quantity?: number; entryPrice?: number }>;
+  recommendations: Array<{ type: string; symbol: string; quantity?: number; entryPrice?: number | null }>;
 }): Promise<boolean> {
   const stockBuys = params.recommendations
     .filter((r) => r.type === "BUY")
