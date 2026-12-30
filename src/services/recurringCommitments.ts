@@ -431,9 +431,20 @@ export function buildRecurringCommitments(params: {
         .sort((a, b) => b.monthlyEquivalent - a.monthlyEquivalent);
 
     // Prevent historical/renamed Rent transactions (e.g. old PG rent) from leaking into variable burn alongside an active Rent commitment.
-    if (activeCommitments.some((c) => c.category.toLowerCase() === "rent")) {
+    const activeRentCommitments = activeCommitments.filter((c) => c.category.toLowerCase() === "rent");
+    if (activeRentCommitments.length > 0) {
+        const activeRentMatchedIds = new Set(activeRentCommitments.flatMap((c) => c.matchedTxIds));
+        const activeRentTimestamps = transactions
+            .filter((t) => activeRentMatchedIds.has(t.id))
+            .map((t) => new Date(t.timestamp).getTime());
+        const activeRentStartMs = activeRentTimestamps.length > 0 ? Math.min(...activeRentTimestamps) : null;
+
         for (const tx of transactions) {
-            if (tx.categoryName.toLowerCase() === "rent" && tx.efClassification !== "INCLUDE_VARIABLE") {
+            if (tx.categoryName.toLowerCase() !== "rent") continue;
+            // Historical rent strictly before the active lease started is superseded even if previously marked "Keep Normal" (INCLUDE_VARIABLE).
+            const isHistoricalBeforeActive =
+                activeRentStartMs !== null && new Date(tx.timestamp).getTime() < activeRentStartMs;
+            if (tx.efClassification !== "INCLUDE_VARIABLE" || isHistoricalBeforeActive) {
                 matchedTxIds.add(tx.id);
             }
         }

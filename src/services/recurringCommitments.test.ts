@@ -112,11 +112,11 @@ describe("recurringCommitments", () => {
             { id: "flat-2", amount: 20000, merchant: "Flat Rent", timestamp: new Date(2026, 11, 5), categoryName: "Rent" },
             // Older un-renamed flat rent tx
             { id: "flat-1", amount: 20000, merchant: "Old Flat Landlord", timestamp: new Date(2026, 10, 5), categoryName: "Rent" },
-            // Historical PG rent txs (previously detected as separate recurring commitment)
-            { id: "pg-3", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 9, 5), categoryName: "Rent" },
-            { id: "pg-2", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 8, 5), categoryName: "Rent" },
+            // Historical PG rent txs (even if previously marked INCLUDE_VARIABLE via "Keep Normal")
+            { id: "pg-3", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 9, 5), categoryName: "Rent", efClassification: "INCLUDE_VARIABLE" },
+            { id: "pg-2", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 8, 5), categoryName: "Rent", efClassification: "INCLUDE_VARIABLE" },
             { id: "pg-1", amount: 11000, merchant: "Stanza PG", timestamp: new Date(2026, 7, 5), categoryName: "Rent" },
-            // Explicit variable override stays uncovered
+            // Explicit variable override during the active lease period stays uncovered
             { id: "var-rent", amount: 3000, merchant: "Guest House", timestamp: new Date(2026, 11, 10), categoryName: "Rent", efClassification: "INCLUDE_VARIABLE" },
             // Non-rent transaction stays uncovered
             { id: "food-1", amount: 500, merchant: "Swiggy", timestamp: new Date(2026, 11, 12), categoryName: "Food" },
