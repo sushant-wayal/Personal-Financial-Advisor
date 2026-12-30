@@ -670,7 +670,7 @@ export async function generateDailyRecommendations(options?: {
         entryPrice: Number(avgCost.toFixed(2)),
         targetPrice,
         stopLoss: finalStopLoss,
-        rationale: exitEval.reason,
+        rationale: null,
         investedAmount: Number(totalInvested.toFixed(2)),
         latestPrice: currentPrice,
         latestPriceTimestamp: latestBar?.retrievedAt ?? now,
@@ -1133,9 +1133,9 @@ export function formatPersistedRun(
           const stopLoss = parsed.stopLoss
             ?? (parsed.type === "HOLD" ? parsed.updatedStopLoss : null)
             ?? (avgCostVal != null && avgCostVal > 0 ? Number((avgCostVal * 0.94).toFixed(2)) : null);
-          const rationale = parsed.rationale
-            ?? (parsed.type === "SELL" ? parsed.reason : parsed.reasonsToHold?.[0])
-            ?? null;
+          const rationale = parsed.type === "SELL"
+            ? (parsed.rationale ?? parsed.reason ?? null)
+            : null;
 
           positionUpdates = {
             ...positionUpdates,

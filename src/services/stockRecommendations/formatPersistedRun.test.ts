@@ -339,7 +339,7 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
     expect(hold.entryPrice).toBe(1400);
     expect(hold.targetPrice).toBe(1512);
     expect(hold.stopLoss).toBe(1316);
-    expect(hold.rationale).toBe("Solid momentum");
+    expect(hold.rationale).toBeNull();
   });
 
   it("dynamically synchronizes stale HOLD item cost basis using liveStocks", () => {
