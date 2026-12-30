@@ -4,6 +4,7 @@ import {
   formatPersistedRun,
   getCrossSessionInvestedItems,
   mergeCrossSessionInvestedItems,
+  resolvePositionStartDate,
 } from "./index";
 import { calculateStockBrokerage, calculateStockCharges } from "../shared";
 
@@ -691,6 +692,35 @@ describe("formatPersistedRun — Stock Recommendation Serialization", () => {
 
       const active = await getCrossSessionInvestedItems("run-mon");
       expect(active.map((i) => i.id)).toEqual(["item-thu-eternal", "item-new-symbol"]);
+    });
+  });
+
+  describe("resolvePositionStartDate — reopened position clock", () => {
+    it("resets stale pre-exit setupDate to the earliest post-exit INVESTED BUY", () => {
+      const resolved = resolvePositionStartDate({
+        setupDate: new Date("2026-10-30T00:00:00.000Z"),
+        createdAt: new Date("2026-10-30T06:12:47.000Z"),
+        lastSoldAt: new Date("2026-11-25T04:00:00.000Z"),
+        activeBuyDates: [
+          new Date("2026-10-30T06:24:27.000Z"),
+          new Date("2026-12-28T03:41:58.559Z"),
+          new Date("2026-12-28T04:45:30.338Z"),
+        ],
+        fallback: new Date("2026-12-30T11:00:00.000Z"),
+      });
+      expect(resolved.toISOString()).toBe("2026-12-28T03:41:58.559Z");
+    });
+
+    it("keeps current setupDate when there is no exit after it", () => {
+      const current = new Date("2026-12-28T03:41:58.559Z");
+      const resolved = resolvePositionStartDate({
+        setupDate: current,
+        createdAt: new Date("2026-10-30T06:12:47.000Z"),
+        lastSoldAt: new Date("2026-11-25T04:00:00.000Z"),
+        activeBuyDates: [current],
+        fallback: new Date("2026-12-30T11:00:00.000Z"),
+      });
+      expect(resolved.toISOString()).toBe(current.toISOString());
     });
   });
 });

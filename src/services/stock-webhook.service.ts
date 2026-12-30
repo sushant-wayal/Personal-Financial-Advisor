@@ -359,12 +359,15 @@ async function applyStockEmailUpdate(params: {
 
     console.info(`[stock-webhook] Updating quantity for ${stock.symbol}: ${stock.currentQuantity} -> ${updatedQty} (${type} ${quantity})`);
 
+    const isReopening = !isSell && stock.currentQuantity <= 0 && updatedQty > 0;
+    const isClosed = isSell && updatedQty === 0;
     await prisma.stock.update({
         where: { id: stock.id },
         data: {
             currentQuantity: updatedQty,
             currentWorth: updatedWorth,
             investedAmount: updatedInvested,
+            ...(isReopening ? { setupDate: new Date() } : isClosed ? { setupDate: null } : {}),
             processedMessageIds: updatedMessageIds,
         },
     });

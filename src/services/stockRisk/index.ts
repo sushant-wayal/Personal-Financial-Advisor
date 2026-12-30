@@ -654,6 +654,7 @@ export function calculatePositionSize(
   totalPortfolioValue: number,
   currentSectorExposure: number,
   currentPositionCount: number,
+  currentPositionExposure: number = 0,
 ): PositionSize {
   const rejectedResult = (reason: string): PositionSize => ({
     symbol,
@@ -692,9 +693,11 @@ export function calculatePositionSize(
   // Risk-based quantity
   const riskBasedQuantity = Math.floor(maxPositionRisk / riskPerShare);
 
-  // Capital allocation cap for single position
+  // Capital allocation cap for single position (including any already-held value in this stock)
   const maxPositionCapital = totalPortfolioValue * (RISK_CONFIG.maxSinglePositionPct / 100);
-  const capitalBasedQuantity = Math.floor(Math.min(availableCapital, maxPositionCapital) / entryPrice);
+  const currentPositionValue = totalPortfolioValue * (Math.max(0, currentPositionExposure) / 100);
+  const positionRemainder = Math.max(0, maxPositionCapital - currentPositionValue);
+  const capitalBasedQuantity = Math.floor(Math.min(availableCapital, positionRemainder) / entryPrice);
 
   // Sector cap
   const _sector = getSector(symbol);
@@ -725,9 +728,8 @@ export function calculatePositionSize(
   const estimatedCapital = finalQuantity * entryPrice;
   const estimatedCosts = TRADING_COSTS.estimateBuyCost(estimatedCapital);
   const riskAmount = finalQuantity * riskPerShare;
-  const allocationPct = totalPortfolioValue > 0
-    ? ((estimatedCapital / totalPortfolioValue) * 100)
-    : 0;
+  const allocationPct = Math.max(0, currentPositionExposure) +
+    (totalPortfolioValue > 0 ? ((estimatedCapital / totalPortfolioValue) * 100) : 0);
 
   const newSectorExposure = currentSectorExposure +
     (totalPortfolioValue > 0 ? (estimatedCapital / totalPortfolioValue) * 100 : 0);

@@ -104,6 +104,19 @@ describe("stockRisk — Position Sizing & Hard Constraints", () => {
     expect(size.rejectedReason).toBeNull();
   });
 
+  it("caps additions to an already-held stock by remaining headroom under the 15% single-stock limit", () => {
+    // Portfolio ₹200,000 -> 15% max = ₹30,000. Already holding 10% (₹20,000) -> ₹10,000 left -> 4 shares @ ₹2,500
+    const partial = calculatePositionSize("ETERNAL", 2500, 2400, 50000, 200000, 10, 2, 10);
+    expect(partial.finalQuantity).toBe(4);
+    expect(partial.allocationPct).toBe(15);
+    expect(partial.rejectedReason).toBeNull();
+
+    // Already holding 25.7% (> 15% limit) -> rejected with 0 shares
+    const overweight = calculatePositionSize("ETERNAL", 412.35, 394.09, 1732.55, 11123.28, 25.7, 3, 25.7);
+    expect(overweight.finalQuantity).toBe(0);
+    expect(overweight.rejectedReason).toContain("capital_based");
+  });
+
   describe("checkTradeEligibility", () => {
     it("blocks trade when financial phase is CRISIS", () => {
       const size = calculatePositionSize("TCS", 3500, 3350, 50000, 200000, 5, 1);

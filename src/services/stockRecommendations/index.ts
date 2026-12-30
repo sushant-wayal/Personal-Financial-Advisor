@@ -298,30 +298,40 @@ export async function generateDailyRecommendations(options?: {
 
       // Evenly divide available budget across active candidates
       const budgetPerStock = totalDeployableBudget / activeCandidates.length;
+      const portfolioBase = Math.max(10000, riskSnapshot.currentEquity);
+      const allocatedSectorValue = new Map<string, number>();
+      let newSlotsUsed = 0;
 
       for (let i = 0; i < activeCandidates.length; i++) {
         const item = activeCandidates[i];
-        const sector = getSector(item.cand.symbol);
-        const sectorExposure = riskSnapshot.sectorConcentration[sector] ?? 0;
+        const sym = item.cand.symbol;
+        const sector = getSector(sym);
+        const existingPositionExposure = riskSnapshot.positionConcentration[sym] ?? 0;
+        const existingSectorExposure = riskSnapshot.sectorConcentration[sector] ?? 0;
+        const priorAllocatedSectorPct = ((allocatedSectorValue.get(sector) ?? 0) / portfolioBase) * 100;
+        const isAlreadyHeld = existingPositionExposure > 0;
 
         const sizing = calculatePositionSize(
-          item.cand.symbol,
+          sym,
           item.bestBuy.entryPrice,
           item.bestBuy.stopLoss,
           budgetPerStock,
-          Math.max(10000, riskSnapshot.currentEquity),
-          sectorExposure,
-          riskSnapshot.openPositionCount + i,
+          portfolioBase,
+          existingSectorExposure + priorAllocatedSectorPct,
+          riskSnapshot.openPositionCount + (isAlreadyHeld ? 0 : newSlotsUsed),
+          existingPositionExposure,
         );
 
         if (sizing.finalQuantity < 1 || sizing.rejectedReason !== null) {
           rejections.push({
-            symbol: item.cand.symbol,
-            reason: `Allocated budget ₹${budgetPerStock.toFixed(2)} cannot fund 1 whole share (@ ₹${item.bestBuy.entryPrice.toFixed(2)}) under risk limits. Removed from suggestions; capital redistributed to other candidate stocks.`,
+            symbol: sym,
+            reason: `Allocated budget ₹${budgetPerStock.toFixed(2)} cannot fund 1 whole share (@ ₹${item.bestBuy.entryPrice.toFixed(2)}) under risk limits (${sizing.rejectedReason ?? "insufficient budget"}). Removed from suggestions; capital redistributed to other candidate stocks.`,
           });
           failedIndices.push(i);
           allPassed = false;
         } else {
+          if (!isAlreadyHeld) newSlotsUsed++;
+          allocatedSectorValue.set(sector, (allocatedSectorValue.get(sector) ?? 0) + sizing.estimatedCapital);
           currentPassSized.push({ item, sizing });
         }
       }
@@ -353,8 +363,18 @@ export async function generateDailyRecommendations(options?: {
     }
 
     // If active candidates were sized and there is leftover budget due to integer share rounding:
-    // Try to top-up whole shares on the highest scoring candidate if within risk constraints
+    // Top up whole shares while strictly enforcing single-stock (15%), sector (30%), and risk caps.
     if (finalSized.length > 0) {
+      const portfolioBase = Math.max(10000, riskSnapshot.currentEquity);
+      const maxPosCapital = portfolioBase * (RISK_CONFIG.maxSinglePositionPct / 100);
+      const maxSectorCapital = portfolioBase * (RISK_CONFIG.maxSectorConcentrationPct / 100);
+      const allocatedSectorValue = new Map<string, number>();
+
+      for (const s of finalSized) {
+        const sector = getSector(s.item.cand.symbol);
+        allocatedSectorValue.set(sector, (allocatedSectorValue.get(sector) ?? 0) + s.sizing.finalQuantity * s.item.bestBuy.entryPrice);
+      }
+
       const usedCapital = finalSized.reduce(
         (sum, s) => sum + s.sizing.finalQuantity * s.item.bestBuy.entryPrice + s.sizing.estimatedCosts,
         0,
@@ -363,18 +383,30 @@ export async function generateDailyRecommendations(options?: {
 
       for (const s of finalSized) {
         if (leftover <= 0) break;
+        const sym = s.item.cand.symbol;
+        const sector = getSector(sym);
         const price = s.item.bestBuy.entryPrice;
-        if (leftover >= price) {
-          const addShares = Math.floor(leftover / price);
-          if (addShares > 0) {
-            const newQty = s.sizing.finalQuantity + addShares;
-            const maxPosCap = Math.max(10000, riskSnapshot.currentEquity) * (RISK_CONFIG.maxSinglePositionPct / 100);
-            if (newQty * price <= Math.min(totalDeployableBudget, maxPosCap)) {
-              s.sizing.finalQuantity = newQty;
-              s.sizing.estimatedCapital = newQty * price;
-              leftover -= (addShares * price);
-            }
-          }
+        if (leftover < price) continue;
+
+        const existingPosVal = portfolioBase * ((riskSnapshot.positionConcentration[sym] ?? 0) / 100);
+        const existingSectorVal = portfolioBase * ((riskSnapshot.sectorConcentration[sector] ?? 0) / 100);
+        const currentAllocatedSectorVal = allocatedSectorValue.get(sector) ?? 0;
+
+        const addByBudget = Math.floor(leftover / price);
+        const addByPos = Math.floor(Math.max(0, maxPosCapital - existingPosVal - s.sizing.finalQuantity * price) / price);
+        const addBySector = Math.floor(Math.max(0, maxSectorCapital - existingSectorVal - currentAllocatedSectorVal) / price);
+        const addByRisk = Math.max(0, s.sizing.riskBasedQuantity - s.sizing.finalQuantity);
+        const addShares = Math.min(addByBudget, addByPos, addBySector, addByRisk);
+
+        if (addShares > 0) {
+          const addedCapital = addShares * price;
+          s.sizing.finalQuantity += addShares;
+          s.sizing.estimatedCapital = s.sizing.finalQuantity * price;
+          s.sizing.estimatedCosts = TRADING_COSTS.estimateBuyCost(s.sizing.estimatedCapital);
+          s.sizing.allocationPct = Math.round(((existingPosVal + s.sizing.estimatedCapital) / portfolioBase) * 10000) / 100;
+          s.sizing.sectorExposurePct = Math.round(((existingSectorVal + currentAllocatedSectorVal + addedCapital) / portfolioBase) * 10000) / 100;
+          allocatedSectorValue.set(sector, currentAllocatedSectorVal + addedCapital);
+          leftover -= addedCapital;
         }
       }
     }
@@ -529,18 +561,53 @@ export async function generateDailyRecommendations(options?: {
     const dayChangePnl = dayChange * st.currentQuantity;
     const dayChangePct = prevClose > 0 ? (dayChange / prevClose) * 100 : 0;
 
-    // Determine actual holding duration
-    const holdingDays = (st.setupDate || st.createdAt)
-      ? Math.max(1, Math.round((now.getTime() - new Date(st.setupDate ?? st.createdAt).getTime()) / (1000 * 60 * 60 * 24)))
-      : 5;
+    // Determine current position cycle start date (ignoring stale dates from closed trades)
+    const [lastSoldItem, investedBuys] = await Promise.all([
+      prisma.stockRecommendationItem.findFirst({
+        where: {
+          symbol: { equals: st.symbol, mode: "insensitive" },
+          type: "SELL",
+          status: "SOLD",
+        },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      }),
+      prisma.stockRecommendationItem.findMany({
+        where: {
+          symbol: { equals: st.symbol, mode: "insensitive" },
+          type: "BUY",
+          status: "INVESTED",
+        },
+        select: { investedAt: true, createdAt: true },
+      }),
+    ]);
 
-    // Determine previous established stop loss (ratchet rule: stop loss only moves UP, never down)
+    const positionStartDate = resolvePositionStartDate({
+      setupDate: st.setupDate ? new Date(st.setupDate) : null,
+      createdAt: st.createdAt ? new Date(st.createdAt) : null,
+      lastSoldAt: lastSoldItem?.createdAt ?? null,
+      activeBuyDates: investedBuys.map((b) => b.investedAt ?? b.createdAt),
+      fallback: now,
+    });
+
+    // Self-heal stale setupDate on reopened Stock rows
+    if (lastSoldItem && (!st.setupDate || new Date(st.setupDate).getTime() <= lastSoldItem.createdAt.getTime())) {
+      prisma.stock.update({
+        where: { id: st.id },
+        data: { setupDate: positionStartDate },
+      }).catch(() => {});
+    }
+
+    const holdingDays = Math.max(1, Math.round((now.getTime() - positionStartDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+    // Determine previous established stop loss for THIS position cycle only (ratchet rule)
     const initialStop = Number((avgCost * 0.94).toFixed(2));
     let establishedStop = initialStop;
     const lastHoldItem = await prisma.stockRecommendationItem.findFirst({
       where: {
         symbol: { equals: st.symbol, mode: "insensitive" },
         type: "HOLD",
+        createdAt: { gte: positionStartDate },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -751,6 +818,32 @@ type PersistedRecommendationItem = {
   investedAmount?: number | null;
   createdAt?: Date;
 };
+
+/**
+ * Resolve the start date of the current open position cycle so a re-bought
+ * stock never inherits stale holdingDays or trailing stops from a closed trade.
+ */
+export function resolvePositionStartDate(params: {
+  setupDate?: Date | null;
+  createdAt?: Date | null;
+  lastSoldAt?: Date | null;
+  activeBuyDates: Date[];
+  fallback: Date;
+}): Date {
+  const baseDate = params.setupDate ?? params.createdAt ?? null;
+  const lastSoldTs = params.lastSoldAt?.getTime() ?? null;
+
+  if (lastSoldTs !== null && (!baseDate || baseDate.getTime() <= lastSoldTs)) {
+    const postExitBuys = params.activeBuyDates
+      .filter((d) => d.getTime() > lastSoldTs)
+      .sort((a, b) => a.getTime() - b.getTime());
+    if (postExitBuys.length > 0) {
+      return postExitBuys[0];
+    }
+  }
+
+  return baseDate ?? params.fallback;
+}
 
 /**
  * Fetch INVESTED BUY items from other runs that have NOT yet moved into a later
@@ -1274,6 +1367,7 @@ export async function executeStockSell(params: {
         ...(executedPrice > 0 ? { currentPrice: executedPrice } : {}),
         currentWorth: updatedWorth,
         investedAmount: updatedInvested,
+        ...(remainingQuantity === 0 ? { setupDate: null } : {}),
         processedMessageIds: updatedMessageIds,
       },
     });

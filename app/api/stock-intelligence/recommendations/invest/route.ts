@@ -141,6 +141,7 @@ export async function POST(req: NextRequest) {
         const newInvestedAmount = Number((prevInvested + tradeValue).toFixed(2));
         const newAvgBuyPrice = newQty > 0 ? Number((newInvestedAmount / newQty).toFixed(2)) : executedPrice;
 
+        const isReopening = existingStock.currentQuantity <= 0;
         await prisma.stock.update({
           where: { id: existingStock.id },
           data: {
@@ -149,6 +150,7 @@ export async function POST(req: NextRequest) {
             currentWorth: newWorth,
             avgBuyPrice: newAvgBuyPrice,
             investedAmount: newInvestedAmount,
+            ...(isReopening ? { setupDate: new Date() } : {}),
           },
         });
       } else {
@@ -161,6 +163,7 @@ export async function POST(req: NextRequest) {
             currentWorth: tradeValue,
             avgBuyPrice: executedPrice,
             investedAmount: tradeValue,
+            setupDate: new Date(),
           },
         });
       }
