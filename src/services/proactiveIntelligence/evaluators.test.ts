@@ -3,6 +3,7 @@ import { prisma } from "../../lib/prisma";
 import {
   daysUntilDayOfMonth,
   evaluateRecurringAndSubscriptionAlerts,
+  getPaidLookbackWindowDays,
   isSubscriptionCommitment,
   notifyIngestedTransactionIfNeeded,
 } from "./evaluators";
@@ -13,6 +14,7 @@ import * as budgets from "../budgets";
 vi.mock("../../lib/prisma", () => ({
   prisma: {
     subscription: { findMany: vi.fn() },
+    transaction: { findMany: vi.fn().mockResolvedValue([]) },
     financialProfile: { findFirst: vi.fn() },
   },
 }));
@@ -35,6 +37,7 @@ vi.mock("../budgets", () => ({
 describe("proactiveIntelligence evaluators", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.transaction.findMany).mockResolvedValue([] as any);
   });
 
   it("computes daysUntilDayOfMonth with month-end clamping", () => {
@@ -139,5 +142,50 @@ describe("proactiveIntelligence evaluators", () => {
         route: "/transactions?sub=ledger&search=Corner%20Cafe",
       }),
     );
+  });
+
+  it("suppresses weekly recurring reminder when already paid earlier in the cycle (but ignores credits)", async () => {
+    expect(getPaidLookbackWindowDays("weekly")).toBe(5);
+
+    const now = new Date("2027-01-01T11:00:00.000Z"); // 2027-01-01 IST
+    vi.mocked(prisma.subscription.findMany).mockResolvedValue([
+      {
+        id: "sub-weekly-paid",
+        merchant: "Milkman Bills",
+        amount: 350,
+        interval: "weekly",
+        nextCharge: new Date("2027-01-01T06:00:00.000Z"), // due today, but paid 2 days ago
+        active: true,
+      },
+      {
+        id: "sub-weekly-unpaid",
+        merchant: "Water Bills",
+        amount: 200,
+        interval: "weekly",
+        nextCharge: new Date("2027-01-01T06:00:00.000Z"), // due today, only refund seen
+        active: true,
+      },
+    ] as any);
+    vi.mocked(efBurnRate.calculateEmergencyFundBurnRate).mockResolvedValue({ recurringItems: [] } as any);
+    vi.mocked(prisma.transaction.findMany).mockResolvedValue([
+      {
+        merchant: "milkman bills",
+        timestamp: new Date("2026-12-30T06:00:00.000Z"), // 2 days ago
+        type: "DEBIT",
+        transactionType: "DEBIT",
+      },
+      {
+        merchant: "Water Bills",
+        timestamp: new Date("2026-12-31T06:00:00.000Z"), // refund must NOT suppress
+        type: "REFUND",
+        transactionType: "REFUND",
+      },
+    ] as any);
+
+    const res = await evaluateRecurringAndSubscriptionAlerts(now);
+    expect(res.sentCount).toBe(1);
+    const keys = vi.mocked(notifier.notifyOnceByKey).mock.calls.map((c) => c[0]);
+    expect(keys).not.toContain("notif_rec_due_sub_sub-weekly-paid");
+    expect(keys).toContain("notif_rec_due_sub_sub-weekly-unpaid");
   });
 });

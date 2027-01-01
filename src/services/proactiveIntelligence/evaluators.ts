@@ -24,7 +24,7 @@ import { getEnrichedBudgets } from "../budgets";
 import { calculateEmergencyFundBurnRate } from "../efBurnRate";
 import { getGoalOverview } from "../goals";
 import { predictMonthEndBalance } from "../prediction";
-import { intervalToDays, normalizeCommitmentKey, normalizeInterval } from "../recurringCommitments";
+import { intervalToDays, normalizeCommitmentKey, normalizeInterval, type RecurringInterval } from "../recurringCommitments";
 import { dispatchDirectNotification, getMemoryValue, notifyOnceByKey, setMemoryValue } from "./notifier";
 
 const IST_TIMEZONE = "Asia/Kolkata";
@@ -405,12 +405,35 @@ export async function evaluateDepositAndReceivableAlerts(now: Date = new Date())
   return summary;
 }
 
+const CREDIT_TX_TYPES = new Set(["CREDIT", "CREDITED", "SALARY", "INCOME", "BONUS", "REFUND"]);
+
+/**
+ * Window (in IST calendar days) during which a debit transaction suppresses
+ * the upcoming/current reminder as "already paid for this cycle".
+ * Example: weekly (7d) -> paid 0..5 days ago skips reminder; 7+ days ago notifies again.
+ */
+export function getPaidLookbackWindowDays(interval: RecurringInterval): number {
+  const cadence = Math.round(intervalToDays(interval));
+  return Math.max(1, Math.min(cadence - 2, Math.floor(cadence * 0.75)));
+}
+
+function isAlreadyPaidInCycle(
+  latestPaidDate: Date | undefined,
+  interval: RecurringInterval,
+  now: Date,
+): boolean {
+  if (!latestPaidDate || Number.isNaN(latestPaidDate.getTime())) return false;
+  const daysSincePaid = -daysUntilDate(latestPaidDate, now);
+  return daysSincePaid >= 0 && daysSincePaid <= getPaidLookbackWindowDays(interval);
+}
+
 export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Date()): Promise<EvaluatorSummary> {
   const summary: EvaluatorSummary = { sentCount: 0, categories: [] };
   const { dateKey } = getIstDateParts(now);
 
   const subscriptions = await prisma.subscription.findMany({ where: { active: true } });
   const categoryByMerchantKey = new Map<string, string>();
+  const latestPaidByMerchantKey = new Map<string, Date>();
   let detectedItems: Array<{
     id: string;
     merchant: string;
@@ -428,9 +451,50 @@ export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Dat
     detectedItems = burn.recurringItems;
     for (const item of burn.recurringItems) {
       categoryByMerchantKey.set(item.merchantKey, item.category);
+      const lastSeenDate = new Date(item.lastSeen);
+      if (!Number.isNaN(lastSeenDate.getTime())) {
+        const prev = latestPaidByMerchantKey.get(item.merchantKey);
+        if (!prev || lastSeenDate > prev) {
+          latestPaidByMerchantKey.set(item.merchantKey, lastSeenDate);
+        }
+      }
     }
   } catch (err) {
     console.warn("[evaluators] EF burn rate unavailable for recurring classification:", err);
+  }
+
+  // Also check recent debit transactions directly so payments logged via Gmail/manual entry
+  // immediately suppress reminders even when Subscription.nextCharge hasn't been advanced yet.
+  const allIntervals = [
+    ...subscriptions.map((s) => normalizeInterval(s.interval)),
+    ...detectedItems.map((i) => normalizeInterval(i.interval)),
+  ];
+  const maxLookbackDays = allIntervals.reduce(
+    (max, interval) => Math.max(max, getPaidLookbackWindowDays(interval)),
+    0,
+  );
+  if (maxLookbackDays > 0 && typeof prisma.transaction?.findMany === "function") {
+    try {
+      const lookbackStart = new Date(now.getTime() - (maxLookbackDays + 1) * DAY_MS);
+      const recentTxs = await prisma.transaction.findMany({
+        where: { timestamp: { gte: lookbackStart, lte: now } },
+        select: { merchant: true, timestamp: true, type: true, transactionType: true },
+      });
+      for (const tx of recentTxs) {
+        const txKind = String(tx.transactionType || tx.type || "").trim().toUpperCase();
+        if (CREDIT_TX_TYPES.has(txKind)) continue;
+        const txKey = normalizeCommitmentKey(tx.merchant);
+        if (!txKey || txKey === "unknown") continue;
+        const txDate = new Date(tx.timestamp);
+        if (Number.isNaN(txDate.getTime())) continue;
+        const prev = latestPaidByMerchantKey.get(txKey);
+        if (!prev || txDate > prev) {
+          latestPaidByMerchantKey.set(txKey, txDate);
+        }
+      }
+    } catch (err) {
+      console.warn("[evaluators] Recent transaction check unavailable for recurring suppression:", err);
+    }
   }
 
   const handledMerchantKeys = new Set<string>();
@@ -440,6 +504,11 @@ export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Dat
     const key = normalizeCommitmentKey(sub.merchant);
     handledMerchantKeys.add(key);
     if (!sub.nextCharge || sub.amount <= 0) continue;
+
+    const interval = normalizeInterval(sub.interval);
+    if (isAlreadyPaidInCycle(latestPaidByMerchantKey.get(key), interval, now)) {
+      continue;
+    }
 
     const category = categoryByMerchantKey.get(key) ?? null;
     const isSub = isSubscriptionCommitment(sub.merchant, category);
@@ -454,7 +523,7 @@ export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Dat
           `${getIstDateParts(sub.nextCharge).dateKey}_d${days === 0 ? 0 : 3}`,
           {
             title: days === 0 ? `🔁 ${sub.merchant} Renews Today` : `🔁 ${sub.merchant} Renews ${when}`,
-            body: `Subscription charge of ${formatInr(sub.amount)} (${normalizeInterval(sub.interval)}). Pause now if you no longer need it.`,
+            body: `Subscription charge of ${formatInr(sub.amount)} (${interval}). Pause now if you no longer need it.`,
             route: "/transactions?sub=recurring",
             categoryId: "SUBSCRIPTION_RENEWAL",
             metadata: {
@@ -483,7 +552,7 @@ export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Dat
             subscriptionId: sub.id,
             merchant: sub.merchant,
             amount: Math.round(sub.amount),
-            interval: normalizeInterval(sub.interval),
+            interval,
             cycleKey: dateKey,
           },
         },
@@ -498,7 +567,12 @@ export async function evaluateRecurringAndSubscriptionAlerts(now: Date = new Dat
     const lastSeenDate = new Date(item.lastSeen);
     if (Number.isNaN(lastSeenDate.getTime()) || item.amount <= 0) continue;
 
-    const cadenceDays = Math.round(intervalToDays(normalizeInterval(item.interval)));
+    const interval = normalizeInterval(item.interval);
+    if (isAlreadyPaidInCycle(latestPaidByMerchantKey.get(item.merchantKey), interval, now)) {
+      continue;
+    }
+
+    const cadenceDays = Math.round(intervalToDays(interval));
     const nextDue = new Date(lastSeenDate.getTime() + cadenceDays * DAY_MS);
     const days = daysUntilDate(nextDue, now);
     const isSub = isSubscriptionCommitment(item.merchant, item.category);
